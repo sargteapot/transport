@@ -1,0 +1,24 @@
+# FW Driver — development recovery
+Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
+
+## Baseline
+- Android Kotlin / Jetpack Compose; application ID nz.co.fordwalls.transportercam.
+- Current published APK v1.4.6, versionCode 10; release/fw-driver-update.json is the live update manifest.
+- Gradle wrapper 9.4.1, Java daemon 21, compile SDK 36.1, target 36, min 26.
+- Firebase Auth, Firestore, Functions and Storage; Room, WorkManager, CameraX, ML Kit.
+- Preserve tenant isolation, durable pending jobs and evidence, pre-start requirements and existing app data.
+- Portal: https://portal.fordwalls.co.nz
+- Portal archive and roadmap: https://drive.google.com/drive/folders/1VJgK0R0C6bT2mJrT5KvS_3UG35cEZftl
+
+## Recovery gates
+1. Build and run the existing unit tests on the isolated recovery branch. Debug output is for testing only, not an update to the current app.
+2. Investigate the reported crash following the Android OS update using a reproducible launch and logcat trace. Cause not yet established.
+3. Recover and verify the existing release signing certificate/key before publishing an update. Do not generate a replacement key and assume it can upgrade the installed app.
+4. Test existing data migration, login/company switching, pre-start, offline pickup/delivery, checklist, signature/photo upload and reconnect without loss or cross-tenant exposure. Verify portal evidence.
+5. Publish only after the build, signing and device checks; update APK, checksum and manifest together. Do not change the current published manifest during recovery.
+
+## Backlog
+- Last successful sync timestamp and consistent item states.
+- Safe cache resync that cannot discard pending work.
+- Conflict resolution protecting newer dispatcher changes.
+- Android startup compatibility investigation.
