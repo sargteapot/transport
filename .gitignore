@@ -14,3 +14,11 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Never commit release credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*signing-password*
+keystore.properties

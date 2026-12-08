@@ -13,7 +13,7 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 ## Recovery gates
 1. Build and run the existing unit tests on the isolated recovery branch. Debug output is for testing only, not an update to the current app.
 2. Investigate the reported crash following the Android OS update using a reproducible launch and logcat trace. Cause not yet established.
-3. Recover and verify the existing release signing certificate/key before publishing an update. Do not generate a replacement key and assume it can upgrade the installed app.
+3. Owner authorized a fresh release identity. New PKCS12 key generated and verified in a private Drive vault. Exact location is in the private handover, never in this public repository. Fresh install required after exporting/syncing local data. Certificate SHA-256: 6E:19:23:15:5B:42:BC:2F:02:11:94:03:7E:42:FE:5C:14:92:83:83:6F:03:05:69:F4:6E:3E:25:E4:6E:80:42.
 4. Test existing data migration, login/company switching, pre-start, offline pickup/delivery, checklist, signature/photo upload and reconnect without loss or cross-tenant exposure. Verify portal evidence.
 5. Publish only after the build, signing and device checks; update APK, checksum and manifest together. Do not change the current published manifest during recovery.
 
@@ -22,3 +22,8 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 - Safe cache resync that cannot discard pending work.
 - Conflict resolution protecting newer dispatcher changes.
 - Android startup compatibility investigation.
+
+## Security candidate (1.4.7, not released)
+- Explicitly disallow cleartext network traffic, disable Android backup/transfer of private app data, limit update manifest size and reject manifest redirects and malformed HTTPS URLs, restrict verbose diagnostic logs to debug builds.
+- Configure signing using environment variables FW_DRIVER_KEYSTORE (absolute path), FW_DRIVER_KEYSTORE_PASSWORD, optional FW_DRIVER_KEY_ALIAS (defaults to fw-driver-release). Never commit credentials or expose them in logs. An unsigned release is not publishable; verify the certificate and APK with apksigner before updating the live manifest. GitHub Actions secrets are not configured yet.
+- Audit Firebase server-side rules, auth and rate limiting against the deployed environment separately. Key rotation is not a Firebase credential rotation.

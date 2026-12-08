@@ -163,7 +163,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (firestoreResult.isFailure) {
             _companiesLoading.value = false
             _companyLoadError.value = "Cannot connect to the required Firestore database 'transport'."
-            Log.e("FleetDebug", "Named Firestore database initialization failed", firestoreResult.exceptionOrNull())
+            if (BuildConfig.DEBUG) Log.e("FleetDebug", "Named Firestore database initialization failed", firestoreResult.exceptionOrNull())
         } else {
             val settings = FirebaseFirestoreSettings.Builder()
                 .setPersistenceEnabled(true)
@@ -231,7 +231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .addOnSuccessListener { snapshot ->
                 if (activeSessionKey != sessionKey) return@addOnSuccessListener
                 _prestartRequired.value = snapshot.isEmpty
-                Log.d(
+                if (BuildConfig.DEBUG) Log.d(
                     "FleetDebug",
                     "Daily pre-start check $companyId/$fleet date=$today found=${snapshot.size()} ids=${snapshot.documents.joinToString { it.id }}"
                 )
@@ -240,7 +240,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (activeSessionKey != sessionKey) return@addOnFailureListener
                 _prestartCheckError.value = "Could not verify today's pre-start: ${error.localizedMessage}"
                 _prestartRequired.value = true
-                Log.e("FleetDebug", "Daily pre-start check failed for $companyId/$fleet", error)
+                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Daily pre-start check failed for $companyId/$fleet", error)
             }
     }
 
@@ -263,14 +263,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (_companies.value.isEmpty()) {
                     _companyLoadError.value = "No active companies are configured in the company directory."
                 }
-                Log.d("FleetDebug", "Company directory returned ${_companies.value.size} active companies; cache=${snapshot.metadata.isFromCache}")
+                if (BuildConfig.DEBUG) Log.d("FleetDebug", "Company directory returned ${_companies.value.size} active companies; cache=${snapshot.metadata.isFromCache}")
             }
             .addOnFailureListener { error ->
                 _companiesLoading.value = false
                 _companyListOffline.value = _companies.value.isNotEmpty()
                 _companyLoadError.value = if (_companies.value.isEmpty())
                     "Unable to load companies: ${error.localizedMessage}" else null
-                Log.e("FleetDebug", "Company directory read failed", error)
+                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Company directory read failed", error)
             }
     }
 
@@ -296,7 +296,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startJobsListener(companyId: String, fleetNumber: String) {
         stopJobsListener()
-        Log.d("FleetDebug", "Starting jobs listener for fleet: $fleetNumber")
+        if (BuildConfig.DEBUG) Log.d("FleetDebug", "Starting jobs listener for fleet: $fleetNumber")
         
         isFirstSync = true
         jobsListener = paths.jobs(companyId)
@@ -305,14 +305,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .addSnapshotListener { snapshot, error ->
                 if (_activeCompanyId.value != companyId) return@addSnapshotListener
                 if (error != null) {
-                    Log.e("FleetDebug", "Firestore Error: ${error.message}", error)
+                    if (BuildConfig.DEBUG) Log.e("FleetDebug", "Firestore Error: ${error.message}", error)
                     return@addSnapshotListener
                 }
                 
                 if (!isFirstSync) {
                     val newJobsInBatch = snapshot?.documentChanges?.count { it.type == DocumentChange.Type.ADDED } ?: 0
                     if (newJobsInBatch > 0) {
-                        Log.d("FleetDebug", "$newJobsInBatch new jobs detected in snapshot. Batching...")
+                        if (BuildConfig.DEBUG) Log.d("FleetDebug", "$newJobsInBatch new jobs detected in snapshot. Batching...")
                         triggerBatchedNotification(newJobsInBatch)
                     }
                 }
@@ -367,7 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         jobList.add(job)
                     } catch (e: Exception) {
-                        Log.e("FleetDebug", "Failed to parse job document ${doc.id}: ${e.message}")
+                        if (BuildConfig.DEBUG) Log.e("FleetDebug", "Failed to parse job document ${doc.id}: ${e.message}")
                     }
                 }
                 
@@ -380,7 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mergedJobs.forEach { dao.insertJob(it) }
                         _jobs.value = mergedJobs
                     } catch (e: Exception) {
-                        Log.e("FleetDebug", "Failed to sync jobs to local DB: ${e.message}")
+                        if (BuildConfig.DEBUG) Log.e("FleetDebug", "Failed to sync jobs to local DB: ${e.message}")
                     }
                 }
             }
@@ -408,7 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun showJobNotification(count: Int) {
         val context = getApplication<Application>()
-        Log.d("FleetDebug", "Posting batched notification for $count jobs")
+        if (BuildConfig.DEBUG) Log.d("FleetDebug", "Posting batched notification for $count jobs")
         
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -439,7 +439,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Use fixed ID to replace previous notification in this batch
             notificationManager.notify(1001, builder.build())
         } catch (e: Exception) {
-            Log.e("FleetDebug", "Failed to post notification", e)
+            if (BuildConfig.DEBUG) Log.e("FleetDebug", "Failed to post notification", e)
         }
     }
 
@@ -455,7 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val upperFleet = fleet.trim().uppercase()
         val user = username.trim().lowercase()
         
-        Log.d("FleetDebug", "Attempting login for: $user, Fleet: $upperFleet")
+        if (BuildConfig.DEBUG) Log.d("FleetDebug", "Attempting driver login")
         
         if (_activeCompanyId.value != companyId) {
             onResult(false, "Company selection changed. Please try again.")
@@ -581,7 +581,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun searchAndClaimWharfJob(rego: String, onResult: (Boolean, String?) -> Unit) {
         val upperRego = rego.trim().uppercase()
         val companyId = _activeCompanyId.value ?: return onResult(false, "Driver session error.")
-        Log.d("FleetDebug", "Wharf Scan: Searching for $upperRego")
+        if (BuildConfig.DEBUG) Log.d("FleetDebug", "Wharf Scan: Searching for $upperRego")
         
         paths.jobs(companyId)
             .whereEqualTo("rego", upperRego)
@@ -609,11 +609,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 "fleetNumber" to currentFleet
                             ))
                             .addOnSuccessListener {
-                                Log.d("FleetDebug", "Wharf Scan: Job $jobId claimed by $currentFleet")
+                                if (BuildConfig.DEBUG) Log.d("FleetDebug", "Wharf Scan: Job $jobId claimed by $currentFleet")
                                 viewModelScope.launch { withContext(Dispatchers.Main) { onResult(true, null) } }
                             }
                             .addOnFailureListener { e ->
-                                Log.e("FleetDebug", "Wharf Scan: Claim failed: ${e.message}")
+                                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Wharf Scan: Claim failed: ${e.message}")
                                 viewModelScope.launch { withContext(Dispatchers.Main) { onResult(false, "Failed to claim.") } }
                             }
                     }
@@ -628,7 +628,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateJobStatus(jobId: String, status: JobStatus) {
         val companyId = _activeCompanyId.value ?: return
-        Log.d("FleetDebug", "Updating job $jobId to status: ${status.name}")
+        if (BuildConfig.DEBUG) Log.d("FleetDebug", "Updating job $jobId to status: ${status.name}")
         viewModelScope.launch {
             dao.updateJobStatus(companyId, jobId, status)
             _jobs.value = _jobs.value.map { if (it.companyId == companyId && it.id == jobId) it.copy(status = status) else it }
@@ -671,7 +671,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             batch.commit()
                 .addOnSuccessListener { commitBatch(index + 1) }
                 .addOnFailureListener { error ->
-                    Log.e("FleetDebug", "Failed to clear completed jobs", error)
+                    if (BuildConfig.DEBUG) Log.e("FleetDebug", "Failed to clear completed jobs", error)
                     onComplete(false)
                 }
         }
@@ -682,12 +682,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getOrCreateFolderForJob(jobId: String, rego: String, onResult: (Long, String?) -> Unit) {
         viewModelScope.launch {
             val companyId = _activeCompanyId.value ?: return@launch withContext(Dispatchers.Main) { onResult(0, "Driver session error.") }
-            Log.d("FleetDebug", "Creating/Getting folder for Job: $jobId, Rego: $rego")
+            if (BuildConfig.DEBUG) Log.d("FleetDebug", "Creating/Getting folder for Job: $jobId, Rego: $rego")
             try {
                 val foldersById = dao.getFoldersByJobId(companyId, jobId)
                 if (foldersById.isNotEmpty()) {
                     val folderId = foldersById[0].id
-                    Log.d("FleetDebug", "Found existing folder by ID: $folderId")
+                    if (BuildConfig.DEBUG) Log.d("FleetDebug", "Found existing folder by ID: $folderId")
                     withContext(Dispatchers.Main) { onResult(folderId, null) }
                     return@launch
                 }
@@ -695,7 +695,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val foldersByName = dao.getFoldersByName(companyId, rego)
                 if (foldersByName.isNotEmpty()) {
                     val folderId = foldersByName[0].id
-                    Log.d("FleetDebug", "Found existing folder by Rego: $folderId. Linking to Job.")
+                    if (BuildConfig.DEBUG) Log.d("FleetDebug", "Found existing folder by Rego: $folderId. Linking to Job.")
                     dao.linkFolderToJob(companyId, folderId, jobId)
                     withContext(Dispatchers.Main) { onResult(folderId, null) }
                     return@launch
@@ -705,14 +705,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val folderId = dao.insertFolder(newFolder)
                 
                 if (folderId > 0) {
-                    Log.d("FleetDebug", "Created new folder: $folderId")
+                    if (BuildConfig.DEBUG) Log.d("FleetDebug", "Created new folder: $folderId")
                     withContext(Dispatchers.Main) { onResult(folderId, null) }
                 } else {
-                    Log.e("FleetDebug", "Database insert returned invalid ID (0)")
+                    if (BuildConfig.DEBUG) Log.e("FleetDebug", "Database insert returned invalid ID (0)")
                     withContext(Dispatchers.Main) { onResult(0L, "Database failed to create record.") }
                 }
             } catch (e: Exception) {
-                Log.e("FleetDebug", "CRITICAL ERROR in getOrCreateFolderForJob: ${e.message}", e)
+                if (BuildConfig.DEBUG) Log.e("FleetDebug", "CRITICAL ERROR in getOrCreateFolderForJob: ${e.message}", e)
                 withContext(Dispatchers.Main) { onResult(0L, e.localizedMessage) }
             }
         }
@@ -756,7 +756,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val companyId = _activeCompanyId.value ?: return@launch withContext(Dispatchers.Main) { onComplete(false) }
             if (jobId.isBlank()) return@launch withContext(Dispatchers.Main) { onComplete(false) }
             val nextStatus = if (isDriver) JobStatus.PICKED_UP else JobStatus.DONE
-            Log.d("FleetDebug", "Starting cloud signoff for $companyId/$jobId. isDriver=$isDriver -> Next Status: $nextStatus")
+            if (BuildConfig.DEBUG) Log.d("FleetDebug", "Starting cloud signoff for $companyId/$jobId. isDriver=$isDriver -> Next Status: $nextStatus")
 
             try {
                 val filename = if (isDriver) "driver_sig.png" else "customer_sig.png"
@@ -862,22 +862,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     }
                                 }.addOnFailureListener { error ->
                                     recordEvidenceFailure(companyId, jobId, evidenceId, error)
-                                    Log.e("FleetDebug", "Signature metadata update failed", error)
+                                    if (BuildConfig.DEBUG) Log.e("FleetDebug", "Signature metadata update failed", error)
                                     viewModelScope.launch { withContext(Dispatchers.Main) { onComplete(false) } }
                                 }
                             }
                             .addOnFailureListener { error ->
                                 recordEvidenceFailure(companyId, jobId, evidenceId, error)
-                                Log.e("FleetDebug", "Signature upload failed", error)
+                                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Signature upload failed", error)
                                 viewModelScope.launch { withContext(Dispatchers.Main) { onComplete(false) } }
                             }
                     }
                     .addOnFailureListener { error ->
-                        Log.e("FleetDebug", "Could not create signature evidence record", error)
+                        if (BuildConfig.DEBUG) Log.e("FleetDebug", "Could not create signature evidence record", error)
                         viewModelScope.launch { withContext(Dispatchers.Main) { onComplete(false) } }
                     }
             } catch (e: Exception) {
-                Log.e("FleetDebug", "CRITICAL ERROR in submitSignoff: ${e.message}", e)
+                if (BuildConfig.DEBUG) Log.e("FleetDebug", "CRITICAL ERROR in submitSignoff: ${e.message}", e)
                 withContext(Dispatchers.Main) { onComplete(false) }
             }
         }
@@ -886,7 +886,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateFolderChecklist(folderId: Long, checklistJson: String?, onLocalSaved: () -> Unit = {}) {
         viewModelScope.launch {
             val companyId = _activeCompanyId.value ?: return@launch
-            Log.d("FleetDebug", "Updating folder checklist for folder: $folderId")
+            if (BuildConfig.DEBUG) Log.d("FleetDebug", "Updating folder checklist for folder: $folderId")
             dao.updateFolderChecklist(companyId, folderId, checklistJson)
             withContext(Dispatchers.Main) { onLocalSaved() }
             
@@ -895,7 +895,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (jobId.isNotEmpty() && checklistJson != null) {
                     val job = dao.getJobById(companyId, jobId)
                     if (job != null) {
-                        Log.d("FleetDebug", "Updating job $jobId checklist. Current job status: ${job.status}")
+                        if (BuildConfig.DEBUG) Log.d("FleetDebug", "Updating job $jobId checklist. Current job status: ${job.status}")
                         val checklistList = try {
                             val items = Json.decodeFromString<List<ChecklistItem>>(checklistJson)
                             items.map { item ->

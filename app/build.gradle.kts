@@ -6,7 +6,23 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+val releaseKeystore = providers.environmentVariable("FW_DRIVER_KEYSTORE")
+val releasePassword = providers.environmentVariable("FW_DRIVER_KEYSTORE_PASSWORD")
+val releaseAlias = providers.environmentVariable("FW_DRIVER_KEY_ALIAS").orElse("fw-driver-release")
+
 android {
+    signingConfigs {
+        if (releaseKeystore.isPresent && releasePassword.isPresent) {
+            create("fwRelease") {
+                storeFile = file(releaseKeystore.get())
+                storeType = "PKCS12"
+                storePassword = releasePassword.get()
+                keyAlias = releaseAlias.get()
+                keyPassword = releasePassword.get()
+            }
+        }
+    }
+
     namespace = "nz.co.fordwalls.transportercam"
     compileSdk {
         version = release(36) {
@@ -18,8 +34,8 @@ android {
         applicationId = "nz.co.fordwalls.transportercam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.4.6"
+        versionCode = 11
+        versionName = "1.4.7"
 
         val updateManifestUrl = providers.gradleProperty("FW_UPDATE_MANIFEST_URL")
             .orElse("https://raw.githubusercontent.com/sargteapot/transport/main/release/fw-driver-update.json")
@@ -31,6 +47,7 @@ android {
 
     buildTypes {
         release {
+            signingConfigs.findByName("fwRelease")?.let { signingConfig = it }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

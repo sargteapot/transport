@@ -29,6 +29,21 @@ class AppUpdaterTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun rejectsHttpsWithoutHost() {
+        validateUpdateManifest(6, manifest(apkUrl = "https:invalid"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUserInfo() {
+        validateUpdateManifest(6, manifest(apkUrl = "https://user@example.test/fw-driver.apk"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUnexpectedPort() {
+        validateUpdateManifest(6, manifest(apkUrl = "https://example.test:8080/fw-driver.apk"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun rejectsInvalidChecksum() {
         validateUpdateManifest(6, manifest(sha256 = "not-a-sha"))
     }

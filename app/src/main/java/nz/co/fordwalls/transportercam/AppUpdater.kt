@@ -52,8 +52,15 @@ internal fun validateUpdateManifest(currentVersionCode: Int, manifest: UpdateMan
     require(manifest.versionCode > currentVersionCode) { "The update version is not newer than this app." }
     require((manifest.minimumVersionCode ?: 0) in 0..manifest.versionCode) { "The minimum supported version is invalid." }
     require(manifest.versionName.isNotBlank()) { "The update version name is missing." }
-    require(URI(manifest.apkUrl).scheme.equals("https", ignoreCase = true)) { "The APK URL must use HTTPS." }
+    validateHttpsUrl(manifest.apkUrl)
     require(manifest.sha256.matches(Regex("[A-Fa-f0-9]{64}"))) { "The APK SHA-256 value is invalid." }
+}
+
+internal fun validateHttpsUrl(value: String) {
+    val uri = URI(value)
+    require(uri.scheme.equals("https", ignoreCase = true) &&
+        !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null &&
+        (uri.port == -1 || uri.port == 443)) { "Updates require a valid HTTPS URL." }
 }
 
 class AppUpdater(
@@ -129,15 +136,27 @@ class AppUpdater(
     }
 
     private suspend fun fetchManifest(): UpdateManifest = withContext(Dispatchers.IO) {
-        require(URI(manifestUrl).scheme.equals("https", ignoreCase = true)) { "The update manifest URL must use HTTPS." }
+        validateHttpsUrl(manifestUrl)
         val connection = URL(manifestUrl).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            connection.instanceFollowRedirects = true
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
             if (connection.responseCode !in 200..299) error("Update check failed (HTTP ${connection.responseCode}).")
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val body = connection.inputStream.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    require(output.size() + count <= 65_536) { "Update manifest exceeds the size limit." }
+                    output.write(buffer, 0, count)
+                }
+                val bytes = output.toByteArray()
+                require(bytes.size <= 65_536) { "Update manifest exceeds the size limit." }
+                bytes.toString(Charsets.UTF_8)
+            }
             json.decodeFromString<UpdateManifest>(body)
         } finally {
             connection.disconnect()
