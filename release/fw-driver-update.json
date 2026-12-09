@@ -1,12 +1,13 @@
 {
-  "versionCode": 11,
-  "versionName": "1.4.7",
+  "versionCode": 12,
+  "versionName": "1.4.8",
   "minimumVersionCode": 6,
-  "apkUrl": "https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.7/FW_Driver_v1.4.7.apk",
-  "sha256": "a8bfb69fce2f96be52776ea824552707647bb57ebe29db415f65e9097e5f8a8a",
+  "apkUrl": "https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.8/FW_Driver_v1.4.8.apk",
+  "sha256": "79f6b9fde36735eee3a27918db837b1ae6cd05e28808aa5593dd06ee639c94e7",
   "releaseNotes": [
-    "Security hardening and new signing identity",
-    "New FW Driver branding",
-    "Check and install updates before login"
+    "Falcon Blue styling with subtle gold accents",
+    "Durable offline pickup and delivery signatures with automatic retry",
+    "Fleet handover and individual driver attribution",
+    "Dashboard sync indicator and offline pre-start recovery"
   ]
 }
