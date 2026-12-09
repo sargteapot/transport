@@ -24,6 +24,9 @@ fun SignOffScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val driverName by viewModel.signedInDriverName.collectAsState()
+    val driverId by viewModel.driverDocumentId.collectAsState(initial = null)
+    val operator = driverName.ifBlank { driverId.orEmpty() }
     var name by rememberSaveable(jobId, isDriver) { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -55,14 +58,26 @@ fun SignOffScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            OutlinedTextField(
+            Surface(color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(if (isDriver) "COLLECTING DRIVER" else "DELIVERING DRIVER",
+                        style = MaterialTheme.typography.labelSmall)
+                    Text(operator.ifBlank { "Loading driver account..." }, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            if (!isDriver) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(if (isDriver) "Driver Name" else "Customer Name") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 enabled = !isLoading
-            )
+                )
+            }
 
             Spacer(Modifier.height(16.dp))
 
@@ -77,13 +92,14 @@ fun SignOffScreen(
             
             SignaturePad(
                 onSave = { bitmap ->
-                    if (name.isBlank()) {
+                    val signer = if (isDriver) operator else name
+                    if (signer.isBlank() || operator.isBlank()) {
                         errorMessage = "Please enter name first"
                         return@SignaturePad
                     }
                     isLoading = true
                     errorMessage = null
-                    viewModel.submitSignoff(jobId, isDriver, name, bitmap) { success ->
+                    viewModel.submitSignoff(jobId, isDriver, signer, bitmap) { success ->
                         isLoading = false
                         if (success) {
                             Toast.makeText(context, "Signed and saved. Syncs automatically when connected.", Toast.LENGTH_LONG).show()
@@ -94,7 +110,7 @@ fun SignOffScreen(
                     }
                 },
                 onClear = { errorMessage = null },
-                enabled = !isLoading,
+                enabled = !isLoading && operator.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)

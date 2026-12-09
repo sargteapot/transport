@@ -157,14 +157,36 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         check(current == expected || alreadyApplied) { "Signature conflicts with current server job status; retained on device" }
         if (alreadyApplied && evidence.get(Source.SERVER).await().getString("status") == "ready") return
         require(file.isFile && file.length() > 0) { "The saved signature file is missing" }
-        evidence.set(mapOf(
+        val operatorName = value.optString("driverName").ifBlank { if (pickup) name else driverId }
+        val captureId = value.optString("captureId", storagePath)
+        val record = mapOf(
             "type" to "signature", "phase" to if (pickup) "pickup" else "delivery",
             "signerRole" to if (pickup) "driver" else "customer", "signerName" to name,
             "companyId" to companyId, "jobId" to jobId, "driverId" to driverId,
-            "driverUid" to uid, "fleetNumber" to fleet, "capturedAt" to capturedAt,
+            "driverUid" to uid, "driverName" to operatorName, "fleetNumber" to fleet, "capturedAt" to capturedAt,
+            "captureId" to captureId,
+            "notes" to if (pickup) "Collected by $operatorName" else "Delivered by $operatorName; customer signer: $name",
             "status" to "uploading", "storagePath" to storagePath, "contentType" to "image/png",
             "updatedAt" to FieldValue.serverTimestamp()
-        ), SetOptions.merge()).await()
+        )
+        // Reserve this phase for this exact capture. Two drivers cannot overwrite each other's sign-off.
+        db.runTransaction { transaction ->
+            val currentJob = transaction.get(job)
+            val existing = transaction.get(evidence)
+            val status = currentJob.getString("status")
+            check(currentJob.get("fleetNumber")?.toString() == fleet)
+            val applied = (status == next || (pickup && status == "DONE")) &&
+                currentJob.getString(pathField) == storagePath && currentJob.getString(nameField) == name
+            check(status == expected || applied) { "Another driver has already completed this phase" }
+            check(!existing.exists() ||
+                (existing.getString("driverUid") == uid &&
+                 existing.getString("storagePath") == storagePath &&
+                 existing.getString("captureId")?.let { it == captureId } != false)) {
+                "Another signature is already reserved for this phase; retained locally for review"
+            }
+            transaction.set(evidence, record, SetOptions.merge())
+            null
+        }.await()
         val metadata = StorageMetadata.Builder().setContentType("image/png")
             .setCustomMetadata("companyId", companyId).setCustomMetadata("jobId", jobId)
             .setCustomMetadata("evidenceId", evidenceId).setCustomMetadata("driverId", driverId)
@@ -173,6 +195,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Job and ready evidence are published together, with a fresh server status check.
         db.runTransaction { transaction ->
             val snapshot = transaction.get(job)
+            val reserved = transaction.get(evidence)
+            check(reserved.getString("driverUid") == uid &&
+                reserved.getString("storagePath") == storagePath &&
+                reserved.getString("captureId") == captureId) { "Signature reservation changed" }
             check(snapshot.get("fleetNumber")?.toString() == fleet)
             val status = snapshot.getString("status")
             val applied = (status == next || (pickup && status == "DONE")) &&

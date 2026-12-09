@@ -112,6 +112,14 @@ fun JobDetailScreen(
                         Spacer(Modifier.height(24.dp))
                     }
 
+                    // Signature ownership stays visible after a fleet handover.
+                    if (!job.driverSignatureUrl.isNullOrBlank() && !job.driverName.isNullOrBlank()) {
+                        InfoSection(title = "Collected by", content = job.driverName.orEmpty(), icon = Icons.Default.Person)
+                    }
+                    if (!job.customerSignatureUrl.isNullOrBlank() && !job.customerName.isNullOrBlank()) {
+                        InfoSection(title = "Customer signer", content = job.customerName.orEmpty(), icon = Icons.Default.CheckCircle)
+                    }
+
                     // Info Sections
                     InfoSection(title = "Load Information", content = job.loadInfo, icon = Icons.Default.Inventory)
                     InfoSection(title = "Pickup Address", content = job.pickupAddress, icon = Icons.Default.ArrowUpward)

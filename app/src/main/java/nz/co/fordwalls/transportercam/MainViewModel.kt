@@ -74,7 +74,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
     private val functions: FirebaseFunctions = FirebaseFunctions.getInstance("us-east1")
     private val firebaseAuthenticated = MutableStateFlow(auth.currentUser != null)
+    private val _signedInDriverName = MutableStateFlow(auth.currentUser?.displayName.orEmpty())
+    val signedInDriverName: StateFlow<String> = _signedInDriverName
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        _signedInDriverName.value = firebaseAuth.currentUser?.displayName.orEmpty()
         firebaseAuthenticated.value = firebaseAuth.currentUser != null
     }
     private val storageResult = runCatching { FirebaseStorage.getInstance(FirebaseApp.getInstance()) }
@@ -497,6 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 withContext(Dispatchers.Main) { onResult(false, "Company selection changed. Please try again.") }
                                 return@launch
                             }
+                            _signedInDriverName.value = auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: user
                             settingsDataStore.commitDriverSession(driverDocId, upperFleet)
                             withContext(Dispatchers.Main) { onResult(true, null) }
                         }
@@ -774,17 +778,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val uid = auth.currentUser?.uid ?: return@launch onComplete(false)
             val driverId = settingsDataStore.driverDocumentId.firstOrNull().orEmpty()
             val fleet = settingsDataStore.fleetNumber.firstOrNull().orEmpty()
-            val signer = name.trim()
+            // The account identifies the operator; the customer is a separate signer.
+            val operatorName = _signedInDriverName.value.ifBlank { driverId }
+            val signer = if (isDriver) operatorName else name.trim()
             if (jobId.isBlank() || signer.isBlank() || driverId.isBlank() || fleet.isBlank()) return@launch onComplete(false)
             val role = if (isDriver) "driver" else "customer"
             val expected = if (isDriver) JobStatus.ACCEPTED else JobStatus.PICKED_UP
             val nextStatus = if (isDriver) JobStatus.PICKED_UP else JobStatus.DONE
             val evidenceId = "$role-signature"
             val capturedAt = System.currentTimeMillis()
-            val storagePath = "companies/${safeStorageSegment(companyId)}/drivers/${safeStorageSegment(uid)}/jobs/${safeStorageSegment(jobId)}/evidence/signatures/$evidenceId.png"
-            // Each attempt has its own private file: retries cannot overwrite pending ink.
+            val captureId = UUID.randomUUID().toString()
+            val storagePath = "companies/${safeStorageSegment(companyId)}/drivers/${safeStorageSegment(uid)}/jobs/${safeStorageSegment(jobId)}/evidence/signatures/$evidenceId-$captureId.png"
+            // Each capture has an immutable private file and its own cloud object.
             val file = File(getApplication<Application>().filesDir,
-                "signatures/${safeStorageSegment(companyId)}/${safeStorageSegment(jobId)}/$evidenceId-${UUID.randomUUID()}.png")
+                "signatures/${safeStorageSegment(companyId)}/${safeStorageSegment(jobId)}/$evidenceId-$captureId.png")
             try {
                 withContext(Dispatchers.IO) {
                     check(file.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
@@ -803,6 +810,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .put("file", file.absolutePath).put("storagePath", storagePath)
                     .put("evidenceId", evidenceId).put("name", signer)
                     .put("driverUid", uid).put("driverId", driverId).put("fleet", fleet)
+                    .put("driverName", operatorName).put("captureId", captureId)
                     .put("capturedAt", capturedAt)
                     .put("nameField", if (isDriver) "driverName" else "customerName")
                     .put("pathField", if (isDriver) "driverSignaturePath" else "customerSignaturePath")

@@ -54,6 +54,10 @@ fun DashboardScreen(
 ) {
     val jobs by viewModel.jobs.collectAsState()
     val pending by viewModel.pendingSyncCount.collectAsState(initial = 0)
+    val driverName by viewModel.signedInDriverName.collectAsState()
+    val driverId by viewModel.driverDocumentId.collectAsState(initial = null)
+    val operator = driverName.ifBlank { driverId.orEmpty() }
+    var showHandover by remember { mutableStateOf(false) }
     val fleetNumber by viewModel.fleetNumber.collectAsState(initial = "...")
     val tabs = listOf("Today", "New", "WIP", "Done")
     var showClearDoneConfirmation by remember { mutableStateOf(false) }
@@ -68,6 +72,7 @@ fun DashboardScreen(
                         Column {
                             Text("FW Driver", style = MaterialTheme.typography.titleLarge)
                             Text("FLEET $fleetNumber", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                            Text(operator, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -75,8 +80,8 @@ fun DashboardScreen(
                     IconButton(onClick = onSettingsClick) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
-                    IconButton(onClick = onLogout) {
-                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Logout")
+                    IconButton(onClick = { showHandover = true }) {
+                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Switch driver or sign out")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -170,6 +175,26 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    if (showHandover) {
+        AlertDialog(
+            onDismissRequest = { showHandover = false },
+            title = { Text("Driver handover") },
+            text = {
+                Text(if (pending > 0)
+                    "Saved changes are still waiting to sync on this device. Sync before switching drivers on this phone. Another driver can sign in on their own phone using the same fleet."
+                    else "Switch drivers on this phone, or sign in on another phone with the same fleet. Jobs stay with the truck and your completed signatures remain yours.")
+            },
+            confirmButton = {
+                if (pending > 0) {
+                    TextButton(onClick = { viewModel.syncNow(); showHandover = false }) { Text("Sync now") }
+                } else {
+                    Button(onClick = { showHandover = false; onLogout() }) { Text("Switch / sign out") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showHandover = false }) { Text("Cancel") } }
+        )
     }
 
     if (showClearDoneConfirmation) {
