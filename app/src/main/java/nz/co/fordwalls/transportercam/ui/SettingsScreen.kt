@@ -39,7 +39,7 @@ fun SettingsScreen(
     onChangeCompany: () -> Unit,
     onBack: () -> Unit
 ) {
-    val darkModeOptions = listOf("auto" to "Follow System", "on" to "On", "off" to "Off")
+    val darkModeOptions = listOf("auto" to "Follow System", "on" to "Dark", "off" to "Light")
     var darkExpanded by remember { mutableStateOf(false) }
     var showChangeLog by remember { mutableStateOf(false) }
     var confirmCompanyChange by remember { mutableStateOf(false) }
