@@ -1,0 +1,33 @@
+name: Verify FW Driver signing setup
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-signing.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify keystore and password without exposing secrets
+        shell: bash
+        env:
+          FW_DRIVER_KEYSTORE_B64: ${{ secrets.FW_DRIVER_KEYSTORE_B64 }}
+          FW_DRIVER_KEYSTORE_PASSWORD: ${{ secrets.FW_DRIVER_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FW_DRIVER_KEYSTORE_B64" ]; then echo 'Missing FW_DRIVER_KEYSTORE_B64'; exit 1; fi
+          if [ -z "$FW_DRIVER_KEYSTORE_PASSWORD" ]; then echo 'Missing FW_DRIVER_KEYSTORE_PASSWORD'; exit 1; fi
+          umask 077
+          key=$(mktemp)
+          cert=$(mktemp)
+          trap 'rm -f "$key" "$cert"' EXIT
+          printf '%s' "$FW_DRIVER_KEYSTORE_B64" | base64 --decode > "$key" || { echo 'Invalid Base64 key'; exit 1; }
+          if ! keytool -exportcert -alias fw-driver-release -keystore "$key" -storetype PKCS12 -storepass:env FW_DRIVER_KEYSTORE_PASSWORD -file "$cert" >/dev/null 2>&1; then
+            echo 'Keystore or password is incorrect, or signing alias is missing'; exit 1
+          fi
+          actual=$(sha256sum "$cert" | cut -d' ' -f1)
+          if [ "$actual" != '797d1b09b37d1e8a8b40575b9d0694fb927923691cafbf6a678e0744c4240d81' ]; then echo 'Certificate does not match the current release key'; exit 1; fi
+          echo 'Both secrets are present and the password opens the correct signing keystore.'
