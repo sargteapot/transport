@@ -175,6 +175,7 @@ fun AppNavigation(
     val shareSummaryEnabled by viewModel.shareSummaryEnabled.collectAsState(initial = true)
     val updateState by viewModel.updateState.collectAsState()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsState(initial = 0)
+    val syncQueueEntries by viewModel.syncQueueEntries.collectAsState(initial = emptyList())
     val jobs by viewModel.jobs.collectAsState()
     var showEntryUpdates by remember { mutableStateOf(false) }
     val entryUpdateScreen = currentScreen == Screen.CompanySelect || currentScreen == Screen.Login
@@ -344,6 +345,7 @@ fun AppNavigation(
                 darkMode = darkMode,
                 onDarkModeChange = { viewModel.setDarkMode(it) },
                 pendingSyncCount = pendingSyncCount,
+                syncQueueEntries = syncQueueEntries,
                 onSyncNow = {
                     viewModel.syncNow()
                     Toast.makeText(context, "Sync started", Toast.LENGTH_SHORT).show()

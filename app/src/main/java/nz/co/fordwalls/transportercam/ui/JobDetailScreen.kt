@@ -80,6 +80,26 @@ fun JobDetailScreen(
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
+                    job.notes?.takeIf { it.isNotBlank() }?.let { note ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.AutoMirrored.Filled.Note, contentDescription = null)
+                                    Text("DISPATCHER NOTES", style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold)
+                                }
+                                Text(note, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
+
                     // Determine Primary and Secondary Contacts
                     val isPickedUp = job.status == JobStatus.PICKED_UP
                     val primaryContact = if (isPickedUp) job.deliveryContact else job.pickupContact
@@ -130,9 +150,6 @@ fun JobDetailScreen(
                     InfoSection(title = "Pickup Address", content = job.pickupAddress, icon = Icons.Default.ArrowUpward)
                     InfoSection(title = "Delivery Address", content = job.deliveryAddress, icon = Icons.Default.ArrowDownward)
                     
-                    job.notes?.let {
-                        InfoSection(title = "Dispatcher Notes", content = it, icon = Icons.AutoMirrored.Filled.Note)
-                    }
 
                     Spacer(Modifier.weight(1f))
                     Spacer(Modifier.height(32.dp))

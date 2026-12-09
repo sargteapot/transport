@@ -160,6 +160,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dao.observePendingSyncCount(), dao.observePendingMediaCount()
     ) { changes, media -> changes + media }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val syncQueueEntries: Flow<List<SyncQueueEntry>> = combine(selectedCompanyId, fleetNumber) { c, f -> c to f }
+        .flatMapLatest { (company, fleet) ->
+            if (company.isNullOrBlank() || fleet.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
+            else combine(dao.observeCompanyPendingSync(company), dao.observeFleetPendingMedia(company, fleet), jobs) { changes, media, currentJobs ->
+                val fleetJobs = currentJobs.filter { it.companyId == company && it.fleetNumber == fleet }.associateBy { it.id }
+                val entries = changes.mapNotNull { item ->
+                    val payload = runCatching { JSONObject(item.payload) }.getOrNull()
+                    val job = fleetJobs[item.targetId]
+                    if (job == null && !(item.type == "PRESTART" && payload?.optString("fleet") == fleet)) return@mapNotNull null
+                    val action = when (item.type) {
+                        "SIGNATURE" -> if (payload?.optString("evidenceId") == "driver-signature") "Pickup signature" else "Delivery signature"
+                        "JOB_STATUS" -> "Job status"
+                        "CHECKLIST" -> "Vehicle checklist"
+                        "PRESTART" -> "Daily pre-start"
+                        "CLEAR_JOB" -> "Clear completed job"
+                        else -> "Queued change"
+                    }
+                    SyncQueueEntry(listOfNotNull(job?.rego, action).joinToString(" · "),
+                        item.lastError?.let { "$it (attempts: ${item.attempts})" } ?: "Saved locally; waiting for sync",
+                        item.lastError != null)
+                }
+                entries + media.map { asset ->
+                    val job = fleetJobs[asset.jobId]
+                    SyncQueueEntry(listOfNotNull(job?.rego, if (asset.isVideo) "Video" else "Photo").joinToString(" · "),
+                        asset.cloudError ?: "Saved locally; waiting for upload", asset.cloudState == "FAILED")
+                }
+            }
+        }
+
     private var isFirstSync = true
     private val NOTIFICATION_CHANNEL_ID = "new_jobs_channel"
     
