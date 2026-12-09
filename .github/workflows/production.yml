@@ -62,24 +62,25 @@ jobs:
           test "$actual" = "797d1b09b37d1e8a8b40575b9d0694fb927923691cafbf6a678e0744c4240d81"
           export APK_PATH="$apk"
           "$sdk/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='nz.co.fordwalls.transportercam' versionCode='11' versionName='1.4.7'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='nz.co.fordwalls.transportercam' versionCode='12' versionName='1.4.8'" "$RUNNER_TEMP/badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then echo 'Unexpected debuggable release'; exit 1; fi
           mkdir -p "$RUNNER_TEMP/production"
-          cp "$apk" "$RUNNER_TEMP/production/FW_Driver_v1.4.7.apk"
+          cp "$apk" "$RUNNER_TEMP/production/FW_Driver_v1.4.8.apk"
           export APK_SHA=$(sha256sum "$apk" | cut -d' ' -f1)
           python3 - <<'PY'
           import json, os, pathlib
           path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'production' / 'fw-driver-update.json'
           path.write_text(json.dumps({
-              'versionCode': 11, 'versionName': '1.4.7', 'minimumVersionCode': 6,
-              'apkUrl': 'https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.7/FW_Driver_v1.4.7.apk',
+              'versionCode': 12, 'versionName': '1.4.8', 'minimumVersionCode': 6,
+              'apkUrl': 'https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.8/FW_Driver_v1.4.8.apk',
               'sha256': os.environ['APK_SHA'],
-              'releaseNotes': ['Security hardening and new signing identity', 'New FW Driver branding', 'Check and install updates before login']
+              'releaseNotes': ['Falcon Blue styling with subtle gold accents', 'Durable offline pickup and delivery signatures with automatic retry', 'Fleet handover and individual driver attribution', 'Dashboard sync indicator and offline pre-start recovery']
           }, indent=2) + '\n')
           PY
       - name: Retain verified production artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FW-Driver-v1.4.7-production
+          name: FW-Driver-v1.4.8-production
           path: ${{ runner.temp }}/production/
           if-no-files-found: error
       - name: Publish signed APK and update feed
@@ -90,20 +91,22 @@ jobs:
           set -euo pipefail
           git fetch origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" || { echo 'Main changed during build; rerun the release'; exit 1; }
-          if gh release view fw-driver-v1.4.7 >/dev/null 2>&1; then
+          if gh release view fw-driver-v1.4.8 >/dev/null 2>&1; then
             echo 'Release tag already exists; inspect before retrying publication'
             exit 1
           fi
-          gh release create fw-driver-v1.4.7 "$RUNNER_TEMP/production/FW_Driver_v1.4.7.apk" --target "$GITHUB_SHA" --title 'FW Driver v1.4.7' --notes 'New signing identity requires a one-time reinstall. Sync and export local-only work before uninstalling. Includes security hardening, new logo and pre-login updates.'
+          gh release create fw-driver-v1.4.8 "$RUNNER_TEMP/production/FW_Driver_v1.4.8.apk" --target "$GITHUB_SHA" --title 'FW Driver v1.4.8' --notes 'Falcon Blue styling and gold accents, offline signatures and fleet handovers. Same release signing identity as v1.4.7; install in place.'
           cp "$RUNNER_TEMP/production/fw-driver-update.json" release/fw-driver-update.json
           python3 - <<'PY'
           from pathlib import Path
           p=Path('README.md')
-          s=p.read_text().replace('FW_DRIVER_v1.4.6','FW_DRIVER_v1.4.7').replace('https://github.com/sargteapot/transport/raw/refs/heads/main/release/FW_Driver_v1.4.6.apk','https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.7/FW_Driver_v1.4.7.apk').replace('**FW Driver v1.4.6**','**FW Driver v1.4.7**\n\n- New signing identity: one-time reinstall required after syncing and exporting local-only work.\n- Security hardening, new logo and pre-login updates.')
+          s=p.read_text().replace('1.4.7','1.4.8')
+          s=s.replace('New signing identity: one-time reinstall required after syncing and exporting local-only work.', 'Same signing identity as v1.4.7: install this update in place. Older signing identities still require the previously documented migration.')
+          s=s.replace('Security hardening, new logo and pre-login updates.', 'Falcon Blue theme, offline signatures, fleet handovers and automatic sync.')
           p.write_text(s)
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add release/fw-driver-update.json README.md
-          git commit -m 'Publish verified FW Driver v1.4.7 update feed'
+          git commit -m 'Publish verified FW Driver v1.4.8 update feed'
           git push origin HEAD:main
