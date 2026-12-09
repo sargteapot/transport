@@ -1,5 +1,11 @@
 package nz.co.fordwalls.transportercam.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.painterResource
+import nz.co.fordwalls.transportercam.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -56,9 +62,12 @@ fun DashboardScreen(
         topBar = {
             TopAppBar(
                 title = { 
-                    Column {
-                        Text("Fleet: $fleetNumber", style = MaterialTheme.typography.titleMedium)
-                        Text("Job Dashboard", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Image(painterResource(R.drawable.custom_app_logo), contentDescription = null, modifier = Modifier.size(40.dp))
+                        Column {
+                            Text("FW Driver", style = MaterialTheme.typography.titleLarge)
+                            Text("FLEET $fleetNumber", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        }
                     }
                 },
                 actions = {
@@ -73,7 +82,7 @@ fun DashboardScreen(
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 TabRow(
                     selectedTabIndex = initialTab,
@@ -183,8 +192,9 @@ fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
@@ -217,7 +227,7 @@ fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit
             onClick = onPhotosClick
         )
         
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(8.dp))
         
         Text(
             "Welcome back! Please complete your pre-start before departing.",
@@ -230,12 +240,12 @@ fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit
 
 @Composable
 fun DashboardButton(text: String, supportingText: String, icon: ImageVector, onClick: () -> Unit) {
-    ElevatedCard(
+    OutlinedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -243,7 +253,7 @@ fun DashboardButton(text: String, supportingText: String, icon: ImageVector, onC
             horizontalArrangement = Arrangement.Start
         ) {
             Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(14.dp).size(26.dp))
+                Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp).size(26.dp))
             }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -261,15 +271,15 @@ fun JobCard(job: Job, onClick: () -> Unit, onAccept: (() -> Unit)? = null) {
     val activeContact = if (job.status == JobStatus.PICKED_UP) job.deliveryContact else job.pickupContact
     val contactLabel = if (job.status == JobStatus.PICKED_UP) "Delivery Contact" else "Pickup Contact"
 
-    ElevatedCard(
+    OutlinedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.elevatedCardColors(
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(
             containerColor = when (job.status) {
                 JobStatus.NEW -> MaterialTheme.colorScheme.surface
-                JobStatus.PICKED_UP -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                JobStatus.PICKED_UP -> MaterialTheme.colorScheme.secondaryContainer
                 else -> MaterialTheme.colorScheme.surface
             }
         )
@@ -292,7 +302,7 @@ fun JobCard(job: Job, onClick: () -> Unit, onAccept: (() -> Unit)? = null) {
                 Spacer(Modifier.height(8.dp))
                 
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -304,7 +314,7 @@ fun JobCard(job: Job, onClick: () -> Unit, onAccept: (() -> Unit)? = null) {
                             imageVector = Icons.Default.Phone,
                             contentDescription = null,
                             modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Spacer(Modifier.width(12.dp))
                         Column {
@@ -360,12 +370,13 @@ fun JobCard(job: Job, onClick: () -> Unit, onAccept: (() -> Unit)? = null) {
 
 @Composable
 fun StatusBadge(status: JobStatus) {
+    val dark = MaterialTheme.colorScheme.background.red < 0.5f
     val color = when (status) {
-        JobStatus.NEW -> Color(0xFF2196F3) // Blue
-        JobStatus.ACCEPTED -> Color(0xFFFF9800) // Orange
-        JobStatus.PICKED_UP -> Color(0xFF4CAF50) // Green
-        JobStatus.DONE -> Color(0xFF9E9E9E) // Grey
-        JobStatus.ONSCAN -> Color(0xFF673AB7) // Purple
+        JobStatus.NEW -> MaterialTheme.colorScheme.primary
+        JobStatus.ACCEPTED -> if (dark) Color(0xFFFFC17C) else Color(0xFF8A4600)
+        JobStatus.PICKED_UP -> if (dark) Color(0xFF9CE0B5) else Color(0xFF21643D)
+        JobStatus.DONE -> MaterialTheme.colorScheme.onSurfaceVariant
+        JobStatus.ONSCAN -> if (dark) Color(0xFFD8B8FF) else Color(0xFF613A9B)
     }
     
     Surface(
