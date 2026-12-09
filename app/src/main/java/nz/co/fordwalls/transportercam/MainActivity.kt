@@ -175,6 +175,7 @@ fun AppNavigation(
     val shareSummaryEnabled by viewModel.shareSummaryEnabled.collectAsState(initial = true)
     val updateState by viewModel.updateState.collectAsState()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsState(initial = 0)
+    val syncQueueEntries by viewModel.syncQueueEntries.collectAsState(initial = emptyList())
     val jobs by viewModel.jobs.collectAsState()
     var showEntryUpdates by remember { mutableStateOf(false) }
     val entryUpdateScreen = currentScreen == Screen.CompanySelect || currentScreen == Screen.Login
@@ -327,11 +328,10 @@ fun AppNavigation(
                 isDriver = screen.isDriver,
                 viewModel = viewModel,
                 onComplete = {
-                    if (!screen.isDriver) {
-                        navigationStack = listOf(Screen.Dashboard)
-                    } else {
-                        navigationStack = navigationStack.dropLast(2)
-                    }
+                    // A direct dashboard scan has no JobDetail screen in its stack.
+                    // Always return to a valid dashboard after a successful local sign-off.
+                    selectedTabIndex = if (screen.isDriver) 2 else 3
+                    navigationStack = listOf(Screen.Dashboard)
                 },
                 onBack = { navigationStack = navigationStack.dropLast(1) }
             )
@@ -345,6 +345,7 @@ fun AppNavigation(
                 darkMode = darkMode,
                 onDarkModeChange = { viewModel.setDarkMode(it) },
                 pendingSyncCount = pendingSyncCount,
+                syncQueueEntries = syncQueueEntries,
                 onSyncNow = {
                     viewModel.syncNow()
                     Toast.makeText(context, "Sync started", Toast.LENGTH_SHORT).show()

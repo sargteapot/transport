@@ -10,6 +10,15 @@ import androidx.work.WorkManager
 object OfflineSync {
     const val WORK_NAME = "transporter-offline-sync"
 
+    // A manual retry bypasses an automatic chain's backoff without cancelling
+    // a running upload. SyncWorker serializes both work names in one process.
+    fun retryNow(context: Context) {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("transporter-manual-sync", ExistingWorkPolicy.KEEP, request)
+    }
+
     fun schedule(context: Context) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

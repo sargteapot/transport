@@ -11,6 +11,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.tasks.await
@@ -21,7 +23,13 @@ import java.io.File
 
 /** Drains durable local changes only while Android has a network connection. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    companion object {
+        private val drainMutex = Mutex()
+    }
+
+    override suspend fun doWork(): Result = drainMutex.withLock { drainQueue() }
+
+    private suspend fun drainQueue(): Result {
         val user = FirebaseAuth.getInstance().currentUser ?: return Result.success()
         val settings = SettingsDataStore(applicationContext)
         val company = settings.selectedCompanyId.firstOrNull().orEmpty()
@@ -45,6 +53,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                         value.optString("driverId", driverId) != driverId ||
                         value.optString("fleet", fleet) != fleet ||
                         dao.getJobById(company, item.targetId)?.fleetNumber != fleet) {
+                        dao.markPendingSyncFailed(item.id, "Waiting for the original driver and fleet session")
                         blocked.add(item.targetId)
                         continue // Keep the original driver's evidence until that session is available.
                     }
@@ -75,12 +84,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     "SIGNATURE" -> uploadSignature(db, paths, item.companyId, item.targetId, value, user.uid, driverId, fleet, item.createdAt)
                     "CLEAR_JOB" -> paths.jobs(item.companyId).document(item.targetId)
                         .update("clearedFromFleets", FieldValue.arrayUnion(value.getString("fleet"))).await()
+                    else -> error("Unsupported queued operation; retained")
                 }
                 dao.deletePendingSync(item.id)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                dao.markPendingSyncFailed(item.id, (error.localizedMessage ?: "Sync failed").take(300))
+                dao.markPendingSyncFailed(item.id, (if (error is SyncStageException) error.message.orEmpty() else syncErrorCode(error)).take(300))
                 blocked.add(item.targetId)
                 retry = true
             }
@@ -96,11 +106,20 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             try {
                 val user = FirebaseAuth.getInstance().currentUser ?: return Result.retry()
                 val file = File(asset.filePath)
-                if (!file.exists()) continue
-                val evidenceId = asset.evidenceId ?: "media-${asset.id}"
+                if (!file.isFile) {
+                    dao.updateMediaCloudState(folder.companyId, asset.id, asset.evidenceId, asset.evidencePhase,
+                        "FAILED", asset.storagePath, null, "Saved media file is missing; record retained")
+                    continue
+                }
+                val evidenceId = asset.evidenceId ?: "media-$driverId-${asset.id}"
                 val phase = asset.evidencePhase ?: if (job.status.name in listOf("NEW", "ACCEPTED", "ONSCAN")) "pickup" else "delivery"
                 val ext = file.extension.ifBlank { if (asset.isVideo) "mp4" else "jpg" }
                 val storagePath = asset.storagePath ?: "companies/${folder.companyId}/drivers/${user.uid}/jobs/$jobId/evidence/$phase/$evidenceId.$ext"
+                if (storagePath.split('/').getOrNull(3) != user.uid) {
+                    dao.updateMediaCloudState(folder.companyId, asset.id, evidenceId, phase,
+                        "FAILED", storagePath, null, "Waiting for the original driver's upload session")
+                    continue
+                }
                 val evidence = paths.evidence(folder.companyId, jobId).document(evidenceId)
                 val settings = SettingsDataStore(applicationContext)
                 val driverId = settings.driverDocumentId.firstOrNull().orEmpty()
@@ -122,8 +141,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 throw error
             } catch (error: Exception) {
                 dao.updateMediaCloudState(folder.companyId, asset.id, asset.evidenceId, asset.evidencePhase,
-                    "FAILED", asset.storagePath, null, (error.localizedMessage ?: "Upload failed").take(300))
-                return Result.retry()
+                    "FAILED", asset.storagePath, null, syncErrorCode(error).take(300))
+                retry = true
             }
         }
         return if (retry) Result.retry() else Result.success()
@@ -149,13 +168,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         require(FirebaseAuth.getInstance().currentUser?.uid == uid)
         val job = paths.jobs(companyId).document(jobId)
         val evidence = paths.evidence(companyId, jobId).document(evidenceId)
-        val remote = job.get(Source.SERVER).await()
+        val remote = stage("Signature: read server job") { job.get(Source.SERVER).await() }
         check(remote.get("fleetNumber")?.toString() == fleet) { "Job is no longer assigned to this fleet" }
         val current = remote.getString("status")
         val alreadyApplied = (current == next || (pickup && current == "DONE")) &&
             remote.getString(pathField) == storagePath && remote.getString(nameField) == name
         check(current == expected || alreadyApplied) { "Signature conflicts with current server job status; retained on device" }
-        if (alreadyApplied && evidence.get(Source.SERVER).await().getString("status") == "ready") return
+        if (alreadyApplied && stage("Signature: check acknowledged evidence") {
+                val saved = evidence.get(Source.SERVER).await()
+                saved.getString("status") == "ready" && saved.getString("storagePath") == storagePath &&
+                    saved.getString("driverUid") == uid
+            }) return
         require(file.isFile && file.length() > 0) { "The saved signature file is missing" }
         val operatorName = value.optString("driverName").ifBlank { if (pickup) name else driverId }
         val captureId = value.optString("captureId", storagePath)
@@ -170,7 +193,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             "updatedAt" to FieldValue.serverTimestamp()
         )
         // Reserve this phase for this exact capture. Two drivers cannot overwrite each other's sign-off.
-        db.runTransaction { transaction ->
+        stage("Signature: reserve evidence") { db.runTransaction { transaction ->
             val currentJob = transaction.get(job)
             val existing = transaction.get(evidence)
             val status = currentJob.getString("status")
@@ -186,14 +209,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             transaction.set(evidence, record, SetOptions.merge())
             null
-        }.await()
+        }.await() }
         val metadata = StorageMetadata.Builder().setContentType("image/png")
             .setCustomMetadata("companyId", companyId).setCustomMetadata("jobId", jobId)
             .setCustomMetadata("evidenceId", evidenceId).setCustomMetadata("driverId", driverId)
             .setCustomMetadata("driverUid", uid).build()
-        FirebaseStorage.getInstance().reference.child(storagePath).putFile(Uri.fromFile(file), metadata).await()
+        stage("Signature: upload PNG") {
+            FirebaseStorage.getInstance().reference.child(storagePath).putFile(Uri.fromFile(file), metadata).await()
+        }
         // Job and ready evidence are published together, with a fresh server status check.
-        db.runTransaction { transaction ->
+        stage("Signature: commit job status and evidence") { db.runTransaction { transaction ->
             val snapshot = transaction.get(job)
             val reserved = transaction.get(evidence)
             check(reserved.getString("driverUid") == uid &&
@@ -211,7 +236,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             transaction.set(evidence, mapOf("status" to "ready", "error" to "",
                 "uploadedAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
             null
-        }.await()
+        }.await() }
+    }
+
+    private suspend fun <T> stage(label: String, action: suspend () -> T): T = try {
+        action()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        throw SyncStageException(label, error)
     }
 }
 

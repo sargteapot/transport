@@ -23,6 +23,12 @@ interface TransporterDao {
     @Query("SELECT COUNT(*) FROM pending_sync")
     fun observePendingSyncCount(): Flow<Int>
 
+    @Query("SELECT * FROM pending_sync WHERE companyId = :companyId ORDER BY createdAt ASC, id ASC")
+    fun observeCompanyPendingSync(companyId: String): Flow<List<PendingSync>>
+
+    @Query("SELECT media_assets.* FROM media_assets INNER JOIN folders ON folders.id = media_assets.folderId INNER JOIN jobs ON jobs.companyId = folders.companyId AND jobs.id = media_assets.jobId WHERE folders.companyId = :companyId AND jobs.fleetNumber = :fleet AND media_assets.cloudState IN ('PENDING','FAILED') ORDER BY media_assets.timestamp ASC")
+    fun observeFleetPendingMedia(companyId: String, fleet: String): Flow<List<MediaAsset>>
+
     @Query("SELECT COUNT(*) FROM media_assets WHERE cloudState IN ('PENDING','FAILED')")
     fun observePendingMediaCount(): Flow<Int>
 

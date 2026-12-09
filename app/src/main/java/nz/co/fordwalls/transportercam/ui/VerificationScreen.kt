@@ -1,6 +1,11 @@
 package nz.co.fordwalls.transportercam.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import nz.co.fordwalls.transportercam.VehicleLookup
+import nz.co.fordwalls.transportercam.database.Job
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,21 +31,63 @@ fun VerificationScreen(
     onBack: () -> Unit
 ) {
     val jobs by viewModel.jobs.collectAsState()
-    
-    var regoInput by remember { mutableStateOf("") }
+    val loading by viewModel.jobsLoading.collectAsState()
+    val readError by viewModel.jobsReadError.collectAsState()
+    var regoInput by rememberSaveable(jobId, isDelivery) { mutableStateOf("") }
+    var chooseMatchingJob by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
+
+    val matches = VehicleLookup.matching(jobs, regoInput, jobId)
+    val eligible = matches.filter { VehicleLookup.eligible(it, isDelivery) }
+
+    fun verify(job: Job) {
+        isVerifying = true
+        chooseMatchingJob = false
+        errorMessage = null
+        viewModel.prepareVerifiedJob(job.id, regoInput, isDelivery) { folderId, error ->
+            isVerifying = false
+            if (folderId > 0) onVerified(folderId, job.id, null)
+            else errorMessage = error ?: "Could not verify vehicle."
+        }
+    }
 
     if (showScanner) {
         OcrScanner(
             onTextScanned = { 
                 regoInput = it
+                errorMessage = null
                 showScanner = false
             },
             onCancel = { showScanner = false }
         )
         return
+    }
+
+    if (chooseMatchingJob) {
+        AlertDialog(
+            onDismissRequest = { chooseMatchingJob = false },
+            title = { Text("Choose the correct booking") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("More than one job matches this registration. Check the pickup and destination.")
+                    eligible.forEach { job ->
+                        OutlinedCard(onClick = { verify(job) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(job.rego + " · " + job.status.name, fontWeight = FontWeight.Bold)
+                                Text(job.loadInfo)
+                                Text("From: ${job.pickupAddress}", style = MaterialTheme.typography.bodySmall)
+                                Text("To: ${job.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
+                                Text("Job: ${job.id}", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseMatchingJob = false }) { Text("Cancel") } }
+        )
     }
 
     Scaffold(
@@ -59,6 +106,7 @@ fun VerificationScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -70,16 +118,22 @@ fun VerificationScreen(
             )
             
             Text(
-                text = if (isDelivery) "Confirm this is the vehicle being delivered" else "Searching booked and accepted jobs",
+                text = if (isDelivery) "Confirm this is the vehicle being delivered" else "Searching this truck's new and accepted jobs",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp, bottom = 32.dp)
             )
 
+            if (loading) {
+                Text("Refreshing assigned jobs…", style = MaterialTheme.typography.bodySmall)
+            }
+            readError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
             OutlinedTextField(
                 value = regoInput,
                 onValueChange = { 
                     regoInput = it.uppercase()
+                    chooseMatchingJob = false
                     errorMessage = null 
                 },
                 label = { Text("Rego/VIN") },
@@ -115,35 +169,17 @@ fun VerificationScreen(
                         return@Button
                     }
                     
-                    isVerifying = true
-                    val normalizedRego = regoInput.trim()
-                    val matchedJob = jobs.find {
-                        val requestedJobMatches = jobId.isBlank() || it.id == jobId
-                        val statusMatches = if (isDelivery) {
-                            it.status == JobStatus.PICKED_UP
-                        } else {
-                            it.status == JobStatus.ACCEPTED || it.status == JobStatus.NEW
-                        }
-                        requestedJobMatches && it.rego.trim().equals(normalizedRego, ignoreCase = true) && statusMatches
-                    }
-                    
-                    if (matchedJob != null) {
-                        // AUTO-ACCEPT: If job is still NEW, accept it automatically
-                        if (!isDelivery && matchedJob.status == JobStatus.NEW) {
-                            viewModel.updateJobStatus(matchedJob.id, JobStatus.ACCEPTED)
-                        }
-
-                        viewModel.getOrCreateFolderForJob(matchedJob.id, matchedJob.rego) { folderId, error ->
-                            isVerifying = false
-                            onVerified(folderId, matchedJob.id, error)
-                        }
-                    } else {
-                        isVerifying = false
-                        errorMessage = if (isDelivery) {
-                            "This rego does not match the delivery vehicle."
-                        } else {
-                            "No booked or accepted job found for '$normalizedRego'"
-                        }
+                    when {
+                        VehicleLookup.normalize(regoInput).isEmpty() -> errorMessage = "Enter a registration or VIN."
+                        eligible.size == 1 -> verify(eligible.single())
+                        eligible.size > 1 -> chooseMatchingJob = true
+                        loading -> errorMessage = "Assigned jobs are still loading. Try again shortly."
+                        matches.any { it.status == JobStatus.PICKED_UP } && !isDelivery ->
+                            errorMessage = "This vehicle is already loaded. Open its WIP job to deliver it."
+                        matches.any { it.status == JobStatus.DONE } ->
+                            errorMessage = "This matching job is already completed."
+                        jobId.isNotBlank() -> errorMessage = "This registration does not match an eligible selected job."
+                        else -> errorMessage = "No new or accepted job for this vehicle on your fleet. Check its assignment in Dispatch, or refresh assigned jobs."
                     }
                 },
                 modifier = Modifier
@@ -156,6 +192,11 @@ fun VerificationScreen(
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                 } else {
                     Text("Verify & Start Check", fontSize = 18.sp)
+                }
+            }
+            if (errorMessage != null && jobId.isBlank()) {
+                TextButton(onClick = { errorMessage = null; viewModel.refreshAssignedJobs() }, enabled = !isVerifying) {
+                    Text("Refresh assigned jobs")
                 }
             }
         }

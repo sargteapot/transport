@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.foundation.shape.RoundedCornerShape
 import nz.co.fordwalls.transportercam.BuildConfig
+import nz.co.fordwalls.transportercam.SyncQueueEntry
 import nz.co.fordwalls.transportercam.UpdateManifest
 import nz.co.fordwalls.transportercam.UpdateState
 import java.io.File
@@ -37,9 +38,10 @@ fun SettingsScreen(
     onDownloadUpdate: (UpdateManifest) -> Unit,
     onInstallUpdate: (UpdateManifest, File) -> Unit,
     onChangeCompany: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    syncQueueEntries: List<SyncQueueEntry> = emptyList()
 ) {
-    val darkModeOptions = listOf("auto" to "Follow System", "on" to "On", "off" to "Off")
+    val darkModeOptions = listOf("auto" to "Follow System", "on" to "Dark", "off" to "Light")
     var darkExpanded by remember { mutableStateOf(false) }
     var showChangeLog by remember { mutableStateOf(false) }
     var confirmCompanyChange by remember { mutableStateOf(false) }
@@ -149,7 +151,7 @@ fun SettingsScreen(
             SettingsSection(title = "Offline sync", icon = Icons.Default.Sync) {
                 ListItem(
                     headlineContent = { Text(if (pendingSyncCount == 0) "Everything is synced" else "$pendingSyncCount item${if (pendingSyncCount == 1) "" else "s"} waiting") },
-                    supportingContent = { Text(if (pendingSyncCount == 0) "No local changes are waiting to upload" else "Connect to the internet, then force a retry below") },
+                    supportingContent = { Text(if (pendingSyncCount == 0) "No local changes are waiting to upload" else "Saved changes are retained on this device. Automatic retry requires a connection and the original driver session.") },
                     leadingContent = { Icon(if (pendingSyncCount == 0) Icons.Default.CloudDone else Icons.Default.CloudUpload, null) },
                     colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
                 )
@@ -157,6 +159,20 @@ fun SettingsScreen(
                     Icon(Icons.Default.Sync, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Sync now")
+                }
+                if (pendingSyncCount > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Waiting to sync", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.tertiary)
+                    syncQueueEntries.forEach { entry ->
+                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                        Text(entry.label, fontWeight = FontWeight.SemiBold)
+                        Text(entry.detail, style = MaterialTheme.typography.bodySmall,
+                            color = if (entry.needsAttention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (pendingSyncCount > syncQueueEntries.size) {
+                        Text("Other queued work is retained but is not in the current fleet's visible job list.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
 
