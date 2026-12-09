@@ -13,7 +13,7 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 ## Recovery gates
 1. Build and run the existing unit tests on the isolated recovery branch. Debug output is for testing only, not an update to the current app.
 2. Investigate the reported crash following the Android OS update using a reproducible launch and logcat trace. Cause not yet established.
-3. Owner authorized a fresh release identity. New PKCS12 key generated and verified in a private Drive vault. Exact location is in the private handover, never in this public repository. Fresh install required after exporting/syncing local data. Certificate SHA-256: 6E:19:23:15:5B:42:BC:2F:02:11:94:03:7E:42:FE:5C:14:92:83:83:6F:03:05:69:F4:6E:3E:25:E4:6E:80:42.
+3. Owner authorized a fresh release identity. New PKCS12 key generated and verified in a private Drive vault. Exact location is in the private handover, never in this public repository. Fresh install required after exporting/syncing local data. Certificate SHA-256: 79:7D:1B:09:B3:7D:1E:8A:8B:40:57:5B:9D:06:94:FB:92:79:23:69:1C:AF:BF:6A:67:8E:07:44:C4:24:0D:81.
 4. Test existing data migration, login/company switching, pre-start, offline pickup/delivery, checklist, signature/photo upload and reconnect without loss or cross-tenant exposure. Verify portal evidence.
 5. Publish only after the build, signing and device checks; update APK, checksum and manifest together. Do not change the current published manifest during recovery.
 
@@ -38,3 +38,5 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 ## Production workflow
 - Latest pre-login update/branding/security debug build and unit tests passed (run 48193668330).
 - Manual production workflow .github/workflows/production.yml builds the release APK, verifies the expected certificate and version, publishes the APK and updates the live manifest. Requires repository Actions secrets FW_DRIVER_KEYSTORE_B64 and FW_DRIVER_KEYSTORE_PASSWORD, configured by the owner; never place either in source. The release is not published until this workflow succeeds.
+
+- Replacement release key generated before first publication because the earlier password attachment became unavailable. Previous unpublished key is superseded. Use only the new certificate; owner must replace both Actions secrets if previously populated.

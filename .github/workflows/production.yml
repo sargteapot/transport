@@ -56,7 +56,7 @@ jobs:
           test -s "$apk"
           "$sdk/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/cert.txt"
           actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/cert.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          test "$actual" = "6e1923155b42bc2f021194037e42fe5c149283836f030569f46e3e25e46e8042"
+          test "$actual" = "797d1b09b37d1e8a8b40575b9d0694fb927923691cafbf6a678e0744c4240d81"
           export APK_PATH="$apk"
           "$sdk/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='nz.co.fordwalls.transportercam' versionCode='11' versionName='1.4.7'" "$RUNNER_TEMP/badging.txt"
