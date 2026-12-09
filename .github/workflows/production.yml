@@ -1,6 +1,9 @@
 name: FW Driver production release
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/production.yml']
 permissions:
   contents: write
 concurrency:
