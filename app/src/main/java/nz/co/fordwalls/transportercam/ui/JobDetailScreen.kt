@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.Note
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,6 +100,9 @@ fun JobDetailScreen(
                         }
                         Spacer(Modifier.height(20.dp))
                     }
+
+                    DriverNotesSection(job.id, viewModel)
+                    Spacer(Modifier.height(20.dp))
 
                     // Determine Primary and Secondary Contacts
                     val isPickedUp = job.status == JobStatus.PICKED_UP
@@ -286,4 +290,58 @@ fun InfoSection(title: String, content: String, icon: ImageVector) {
             modifier = Modifier.padding(start = 28.dp, top = 4.dp)
         )
     }
+}
+
+@Composable
+private fun DriverNotesSection(jobId: String, viewModel: MainViewModel) {
+    val notesFlow = remember(jobId) { viewModel.observeDriverNotes(jobId) }
+    val notes by notesFlow.collectAsState(initial = emptyList())
+    var showEditor by rememberSaveable(jobId) { mutableStateOf(false) }
+    var draft by rememberSaveable(jobId) { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Driver notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = { showEditor = true }) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Text("Add note")
+                }
+            }
+            if (notes.isEmpty()) Text("No driver notes yet.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            notes.forEach { note ->
+                HorizontalDivider()
+                Text(note.author, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.tertiary)
+                Text(note.text, style = MaterialTheme.typography.bodyLarge)
+                val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(note.capturedAt))
+                Text(date + if (note.pending) " · Saved locally, waiting to sync" else "", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+    if (showEditor) AlertDialog(
+        onDismissRequest = { if (!saving) showEditor = false },
+        title = { Text("Add driver note") },
+        text = {
+            Column {
+                Text("Visible to authorised dispatchers and other drivers assigned to this truck.")
+                OutlinedTextField(value = draft, onValueChange = { if (it.length <= 2000) draft = it },
+                    label = { Text("Job note") }, modifier = Modifier.fillMaxWidth(), minLines = 3, enabled = !saving)
+                if (failed) Text("Could not save the note. Try again.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            Button(enabled = !saving && draft.isNotBlank(), onClick = {
+                saving = true
+                failed = false
+                viewModel.addDriverNote(jobId, draft) { ok ->
+                    saving = false
+                    if (ok) { draft = ""; showEditor = false } else failed = true
+                }
+            }) { Text(if (saving) "Saving…" else "Save note") }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = { showEditor = false }) { Text("Cancel") } }
+    )
 }

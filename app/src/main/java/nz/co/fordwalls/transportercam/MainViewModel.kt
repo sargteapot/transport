@@ -176,6 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "CHECKLIST" -> "Vehicle checklist"
                         "PRESTART" -> "Daily pre-start"
                         "CLEAR_JOB" -> "Clear completed job"
+                        "DRIVER_NOTE" -> "Driver note"
                         else -> "Queued change"
                     }
                     SyncQueueEntry(listOfNotNull(job?.rego, action).joinToString(" · "),
@@ -640,6 +641,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { JSONObject(it.payload) }.getOrNull()
             }.firstOrNull { it.optString("storagePath") == signaturePath }
                 ?.optString("driverName")?.takeIf { it.isNotBlank() } ?: server
+        }
+    }
+
+    // Candidate contract: job-scoped immutable driverActivity records. Enable in
+    // production only after FW Dispatch's matching rules and reader are deployed.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeDriverNotes(jobId: String): Flow<List<DriverJobNote>> {
+        val company = _activeCompanyId.value ?: return kotlinx.coroutines.flow.flowOf(emptyList())
+        val remote = callbackFlow<List<DriverJobNote>> {
+            trySend(emptyList())
+            val listener = paths.jobs(company).document(jobId).collection("driverActivity")
+                .whereEqualTo("kind", "NOTE").addSnapshotListener { snapshot, _ ->
+                    if (snapshot != null) trySend(snapshot.documents.mapNotNull { doc ->
+                        val note = doc.getString("note") ?: return@mapNotNull null
+                        DriverJobNote(doc.id, note, doc.getString("driverName") ?: doc.getString("driverId").orEmpty(),
+                            doc.getLong("capturedAt") ?: 0L, false)
+                    })
+                }
+            awaitClose { listener.remove() }
+        }
+        return combine(dao.observeCompanyPendingSync(company), remote) { pending, server ->
+            val local = pending.filter { it.type == "DRIVER_NOTE" && it.targetId == jobId }.mapNotNull {
+                runCatching {
+                    val data = JSONObject(it.payload)
+                    DriverJobNote(data.getString("operationId"), data.getString("note"),
+                        data.getString("driverName"), data.getLong("capturedAt"), true)
+                }.getOrNull()
+            }
+            (server + local).distinctBy { it.id }.sortedByDescending { it.capturedAt }
+        }
+    }
+
+    fun addDriverNote(jobId: String, text: String, onSaved: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val company = _activeCompanyId.value ?: return@launch onSaved(false)
+            val session = activeSessionKey ?: return@launch onSaved(false)
+            val uid = auth.currentUser?.uid ?: return@launch onSaved(false)
+            val driver = settingsDataStore.driverDocumentId.firstOrNull().orEmpty()
+            val fleet = settingsDataStore.fleetNumber.firstOrNull().orEmpty()
+            val note = text.trim()
+            if (note.isBlank() || note.length > 2000 || driver.isBlank() || fleet.isBlank()) return@launch onSaved(false)
+            try {
+                check(activeSessionKey == session && auth.currentUser?.uid == uid)
+                database.withTransaction {
+                    val job = dao.getJobById(company, jobId) ?: error("Job not cached")
+                    check(job.fleetNumber == fleet)
+                    val operation = UUID.randomUUID().toString()
+                    val captured = System.currentTimeMillis()
+                    val payload = JSONObject().put("operationId", operation).put("kind", "NOTE")
+                        .put("companyId", company).put("jobId", jobId).put("fleetNumber", fleet)
+                        .put("driverId", driver).put("driverUid", uid)
+                        .put("driverName", _signedInDriverName.value.ifBlank { driver })
+                        .put("note", note).put("capturedAt", captured)
+                    dao.insertPendingSync(PendingSync(companyId = company, type = "DRIVER_NOTE",
+                        targetId = jobId, payload = payload.toString(), createdAt = captured))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                onSaved(false)
+                return@launch
+            }
+            runCatching { OfflineSync.schedule(getApplication()) }
+            if (activeSessionKey == session) onSaved(true)
         }
     }
 
