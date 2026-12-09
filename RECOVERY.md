@@ -27,3 +27,7 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 - Explicitly disallow cleartext network traffic, disable Android backup/transfer of private app data, limit update manifest size and reject manifest redirects and malformed HTTPS URLs, restrict verbose diagnostic logs to debug builds.
 - Configure signing using environment variables FW_DRIVER_KEYSTORE (absolute path), FW_DRIVER_KEYSTORE_PASSWORD, optional FW_DRIVER_KEY_ALIAS (defaults to fw-driver-release). Never commit credentials or expose them in logs. An unsigned release is not publishable; verify the certificate and APK with apksigner before updating the live manifest. GitHub Actions secrets are not configured yet.
 - Audit Firebase server-side rules, auth and rate limiting against the deployed environment separately. Key rotation is not a Firebase credential rotation.
+
+## Branding update
+- Added the approved red/black FW Driver product artwork from the brand library. Square centre crop, resized to 512 px without changing artwork. Launcher adaptive layers and login screen use it. Custom themed monochrome icon not supplied; check launcher masks on device before release.
+- Previous security build passed automated debug compilation and unit tests. Owner reports the earlier OS-related crash is no longer occurring; retain launch smoke test as a release gate.
