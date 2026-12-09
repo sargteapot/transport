@@ -31,3 +31,6 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 ## Branding update
 - Added the approved red/black FW Driver product artwork from the brand library. Square centre crop, resized to 512 px without changing artwork. Launcher adaptive layers and login screen use it. Custom themed monochrome icon not supplied; check launcher masks on device before release.
 - Previous security build passed automated debug compilation and unit tests. Owner reports the earlier OS-related crash is no longer occurring; retain launch smoke test as a release gate.
+
+## Pre-login updates
+- Company selection and driver sign-in now expose a persistent app update footer with installed version, update availability and the existing verified download/install flow. It uses the same updater as Settings, without requiring company selection, credentials or pre-start completion. Driver authentication and data access remain unchanged. Login content scrolls on small screens. Device smoke test: cold launch signed out; check, download and install a newer same-key APK; confirm no driver information is exposed, and sign in normally afterwards.

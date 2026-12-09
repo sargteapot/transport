@@ -201,6 +201,66 @@ fun SettingsScreen(
 }
 
 @Composable
+fun EntryUpdateContainer(
+    state: UpdateState,
+    onOpenUpdates: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Scaffold(
+        bottomBar = {
+            Surface(tonalElevation = 2.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val label = when (state) {
+                        is UpdateState.Available -> if (state.required) "Required app update" else "App update available"
+                        is UpdateState.Downloading -> "Update downloading"
+                        is UpdateState.ReadyToInstall -> "Install app update"
+                        else -> "Check for updates"
+                    }
+                    OutlinedButton(onClick = onOpenUpdates, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(label)
+                    }
+                    Text("FW Driver v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) { content() }
+    }
+}
+
+@Composable
+fun EntryUpdateDialog(
+    state: UpdateState,
+    onCheck: () -> Unit,
+    onDownload: (UpdateManifest) -> Unit,
+    onInstall: (UpdateManifest, File) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("App updates") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("No driver sign-in required.", style = MaterialTheme.typography.bodySmall)
+                UpdateSettings(state, onCheck, onDownload, onInstall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
 private fun UpdateSettings(
     state: UpdateState,
     onCheck: () -> Unit,

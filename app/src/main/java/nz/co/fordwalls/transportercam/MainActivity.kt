@@ -176,6 +176,25 @@ fun AppNavigation(
     val updateState by viewModel.updateState.collectAsState()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsState(initial = 0)
     val jobs by viewModel.jobs.collectAsState()
+    var showEntryUpdates by remember { mutableStateOf(false) }
+    val entryUpdateScreen = currentScreen == Screen.CompanySelect || currentScreen == Screen.Login
+
+    if (showEntryUpdates && entryUpdateScreen) {
+        EntryUpdateDialog(
+            state = updateState,
+            onCheck = { viewModel.checkForUpdates() },
+            onDownload = { viewModel.downloadUpdate(it) },
+            onInstall = { manifest, apk ->
+                viewModel.installUpdate(manifest, apk)?.let {
+                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                }
+            },
+            onDismiss = { showEntryUpdates = false }
+        )
+    }
+    LaunchedEffect(entryUpdateScreen) {
+        if (!entryUpdateScreen) showEntryUpdates = false
+    }
 
     androidx.activity.compose.BackHandler(enabled = navigationStack.size > 1) {
         navigationStack = navigationStack.dropLast(1)
@@ -183,7 +202,9 @@ fun AppNavigation(
 
     when (val screen = currentScreen) {
         is Screen.CompanySelect -> {
-            CompanySelectScreen(viewModel = viewModel, onCompanySelected = {})
+            EntryUpdateContainer(updateState, onOpenUpdates = { showEntryUpdates = true }) {
+                CompanySelectScreen(viewModel = viewModel, onCompanySelected = {})
+            }
         }
         is Screen.SessionStartup -> {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -207,12 +228,14 @@ fun AppNavigation(
         }
         is Screen.Login -> {
             val company = CompanySummary(companyId ?: "", companyName ?: companyId ?: "Company")
-            LoginScreen(
-                viewModel = viewModel,
-                company = company,
-                onChangeCompany = { viewModel.changeCompany() },
-                onLoginSuccess = {}
-            )
+            EntryUpdateContainer(updateState, onOpenUpdates = { showEntryUpdates = true }) {
+                LoginScreen(
+                    viewModel = viewModel,
+                    company = company,
+                    onChangeCompany = { viewModel.changeCompany() },
+                    onLoginSuccess = {}
+                )
+            }
         }
         is Screen.Dashboard -> {
             DashboardScreen(
