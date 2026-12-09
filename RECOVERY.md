@@ -34,3 +34,7 @@ Recovered 2026-12-09 from main at b8c19e3352371496f988edb3519e73107939a8ae.
 
 ## Pre-login updates
 - Company selection and driver sign-in now expose a persistent app update footer with installed version, update availability and the existing verified download/install flow. It uses the same updater as Settings, without requiring company selection, credentials or pre-start completion. Driver authentication and data access remain unchanged. Login content scrolls on small screens. Device smoke test: cold launch signed out; check, download and install a newer same-key APK; confirm no driver information is exposed, and sign in normally afterwards.
+
+## Production workflow
+- Latest pre-login update/branding/security debug build and unit tests passed (run 48193668330).
+- Manual production workflow .github/workflows/production.yml builds the release APK, verifies the expected certificate and version, publishes the APK and updates the live manifest. Requires repository Actions secrets FW_DRIVER_KEYSTORE_B64 and FW_DRIVER_KEYSTORE_PASSWORD, configured by the owner; never place either in source. The release is not published until this workflow succeeds.
