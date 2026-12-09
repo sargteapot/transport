@@ -43,7 +43,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         var retry = false
         val blocked = mutableSetOf<String>()
         for (item in dao.getPendingSync(Int.MAX_VALUE)) {
-            if (item.companyId != company || item.targetId in blocked) continue
+            if (item.companyId != company || (item.targetId in blocked && item.type != "DRIVER_NOTE")) continue
             if (FirebaseAuth.getInstance().currentUser?.uid != user.uid) return Result.success()
             try {
                 val value = JSONObject(item.payload)
@@ -84,6 +84,34 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     "SIGNATURE" -> uploadSignature(db, paths, item.companyId, item.targetId, value, user.uid, driverId, fleet, item.createdAt)
                     "CLEAR_JOB" -> paths.jobs(item.companyId).document(item.targetId)
                         .update("clearedFromFleets", FieldValue.arrayUnion(value.getString("fleet"))).await()
+                    "DRIVER_NOTE" -> {
+                        if (value.getString("driverUid") != user.uid || value.getString("driverId") != driverId ||
+                            value.getString("fleetNumber") != fleet) {
+                            dao.markPendingSyncFailed(item.id, "Waiting for the original driver session")
+                            continue
+                        }
+                        require(value.getString("companyId") == company && value.getString("jobId") == item.targetId)
+                        require(value.getString("kind") == "NOTE" && value.getString("note").length in 1..2000)
+                        val job = paths.jobs(company).document(item.targetId)
+                        val doc = job.collection("driverActivity").document(value.getString("operationId"))
+                        stage("Driver note: publish") {
+                            db.runTransaction { tx ->
+                                val assigned = tx.get(job)
+                                val existing = tx.get(doc)
+                                check(assigned.get("fleetNumber")?.toString() == fleet)
+                                val record = value.toMap()
+                                if (existing.exists()) {
+                                    check(record.all { (key, expected) -> existing.get(key) == expected ||
+                                        (expected is Number && (existing.get(key) as? Number)?.toLong() == expected.toLong()) }) {
+                                        "Existing note has different content; retained locally"
+                                    }
+                                } else {
+                                    tx.set(doc, record + ("syncedAt" to FieldValue.serverTimestamp()))
+                                }
+                                null
+                            }.await()
+                        }
+                    }
                     else -> error("Unsupported queued operation; retained")
                 }
                 dao.deletePendingSync(item.id)
@@ -91,7 +119,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 throw error
             } catch (error: Exception) {
                 dao.markPendingSyncFailed(item.id, (if (error is SyncStageException) error.message.orEmpty() else syncErrorCode(error)).take(300))
-                blocked.add(item.targetId)
+                if (item.type != "DRIVER_NOTE") blocked.add(item.targetId)
                 retry = true
             }
         }
