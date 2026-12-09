@@ -327,11 +327,10 @@ fun AppNavigation(
                 isDriver = screen.isDriver,
                 viewModel = viewModel,
                 onComplete = {
-                    if (!screen.isDriver) {
-                        navigationStack = listOf(Screen.Dashboard)
-                    } else {
-                        navigationStack = navigationStack.dropLast(2)
-                    }
+                    // A direct dashboard scan has no JobDetail screen in its stack.
+                    // Always return to a valid dashboard after a successful local sign-off.
+                    selectedTabIndex = if (screen.isDriver) 2 else 3
+                    navigationStack = listOf(Screen.Dashboard)
                 },
                 onBack = { navigationStack = navigationStack.dropLast(1) }
             )
