@@ -109,6 +109,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var jobsListener: ListenerRegistration? = null
     private val _jobs = MutableStateFlow<List<Job>>(emptyList())
     val jobs: StateFlow<List<Job>> = _jobs
+    private val _jobsLoading = MutableStateFlow(true)
+    val jobsLoading: StateFlow<Boolean> = _jobsLoading
+    private val _jobsReadError = MutableStateFlow<String?>(null)
+    val jobsReadError: StateFlow<String?> = _jobsReadError
+
+    fun refreshAssignedJobs() {
+        viewModelScope.launch {
+            val company = _activeCompanyId.value ?: return@launch
+            val fleet = settingsDataStore.fleetNumber.firstOrNull() ?: return@launch
+            if (_isLoggedIn.value) startJobsListener(company, fleet)
+        }
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val allFolders: Flow<List<Folder>> = selectedCompanyId.flatMapLatest { companyId ->
@@ -318,12 +330,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (BuildConfig.DEBUG) Log.d("FleetDebug", "Starting jobs listener for fleet: $fleetNumber")
         
         isFirstSync = true
+        _jobsLoading.value = true
+        _jobsReadError.value = null
+        val listenerSession = activeSessionKey
+        // An orderBy excludes otherwise valid jobs whose createdAt field is absent.
+        // Read only this fleet and sort locally instead.
         jobsListener = paths.jobs(companyId)
             .whereEqualTo("fleetNumber", fleetNumber)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
-                if (_activeCompanyId.value != companyId) return@addSnapshotListener
+                if (_activeCompanyId.value != companyId || activeSessionKey != listenerSession) return@addSnapshotListener
                 if (error != null) {
+                    _jobsLoading.value = false
+                    _jobsReadError.value = "Could not refresh assigned jobs. Try again when connected."
                     if (BuildConfig.DEBUG) Log.e("FleetDebug", "Firestore Error: ${error.message}", error)
                     return@addSnapshotListener
                 }
@@ -358,6 +376,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             else -> System.currentTimeMillis()
                         }
 
+                        val status = runCatching {
+                            JobStatus.valueOf(data["status"]?.toString()?.trim()?.uppercase(java.util.Locale.ROOT) ?: "NEW")
+                        }.getOrNull() ?: return@forEach
                         val job = Job(
                             companyId = companyId,
                             id = doc.id,
@@ -369,11 +390,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             pickupContact = data["pickupContact"]?.toString() ?: data["contactInfo"]?.toString() ?: "",
                             deliveryContact = data["deliveryContact"]?.toString() ?: "",
                             notes = data["notes"]?.toString(),
-                            status = try { 
-                                JobStatus.valueOf(data["status"]?.toString() ?: "NEW") 
-                            } catch (e: Exception) { 
-                                JobStatus.NEW 
-                            },
+                            status = status,
                             driverName = data["driverName"]?.toString(),
                             driverSignatureUrl = data["driverSignaturePath"]?.toString() ?: data["driverSignatureUrl"]?.toString(),
                             customerName = data["customerName"]?.toString(),
@@ -398,8 +415,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 if (remote.id in pendingIds) dao.getJobById(companyId, remote.id) ?: remote else remote
                             }.also { merged -> merged.forEach { dao.insertJob(it) } }
                         }
-                        if (_activeCompanyId.value == companyId) _jobs.value = mergedJobs
+                        if (_activeCompanyId.value == companyId && activeSessionKey == listenerSession) {
+                            _jobs.value = mergedJobs.sortedByDescending { it.createdAt }
+                            _jobsLoading.value = false
+                            _jobsReadError.value = null
+                        }
                     } catch (e: Exception) {
+                        if (activeSessionKey == listenerSession) {
+                            _jobsLoading.value = false
+                            _jobsReadError.value = "Could not load the assigned job list."
+                        }
                         if (BuildConfig.DEBUG) Log.e("FleetDebug", "Failed to sync jobs to local DB: ${e.message}")
                     }
                 }
@@ -726,43 +751,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         commitBatch(0)
     }
 
-    fun getOrCreateFolderForJob(jobId: String, rego: String, onResult: (Long, String?) -> Unit) {
+    fun prepareVerifiedJob(jobId: String, identifier: String, delivery: Boolean, onResult: (Long, String?) -> Unit) {
         viewModelScope.launch {
-            val companyId = _activeCompanyId.value ?: return@launch withContext(Dispatchers.Main) { onResult(0, "Driver session error.") }
-            if (BuildConfig.DEBUG) Log.d("FleetDebug", "Creating/Getting folder for Job: $jobId, Rego: $rego")
+            val companyId = _activeCompanyId.value ?: return@launch onResult(0, "Driver session error.")
+            val sessionKey = activeSessionKey ?: return@launch onResult(0, "Driver session error.")
+            val fleet = settingsDataStore.fleetNumber.firstOrNull() ?: return@launch onResult(0, "Fleet unavailable.")
             try {
-                val foldersById = dao.getFoldersByJobId(companyId, jobId)
-                if (foldersById.isNotEmpty()) {
-                    val folderId = foldersById[0].id
-                    if (BuildConfig.DEBUG) Log.d("FleetDebug", "Found existing folder by ID: $folderId")
-                    withContext(Dispatchers.Main) { onResult(folderId, null) }
-                    return@launch
+                val selected = _jobs.value.firstOrNull { it.companyId == companyId && it.id == jobId && it.fleetNumber == fleet }
+                    ?: error("Job is no longer in this truck's list.")
+                check(VehicleLookup.matching(listOf(selected), identifier, jobId).isNotEmpty()) { "Vehicle identifier does not match." }
+                val folderId = database.withTransaction {
+                    val job = dao.getJobById(companyId, jobId) ?: error("Job has not been saved on this device yet.")
+                    check(job.fleetNumber == fleet && VehicleLookup.eligible(job, delivery)) { "Job status or assignment changed." }
+                    check(VehicleLookup.matching(listOf(job), identifier, jobId).isNotEmpty()) { "Vehicle identifier changed." }
+                    // Never re-link another booking's photos/checklist by registration alone.
+                    val id = dao.getFoldersByJobId(companyId, jobId).firstOrNull()?.id
+                        ?: dao.insertFolder(Folder(companyId = companyId, name = job.rego, jobId = jobId))
+                    check(id > 0) { "Could not create vehicle record." }
+                    if (!delivery && job.status == JobStatus.NEW) {
+                        dao.insertPendingSync(PendingSync(companyId = companyId, type = "JOB_STATUS",
+                            targetId = jobId, payload = JSONObject().put("status", JobStatus.ACCEPTED.name).toString()))
+                        dao.updateJobStatus(companyId, jobId, JobStatus.ACCEPTED)
+                    }
+                    id
                 }
-
-                val foldersByName = dao.getFoldersByName(companyId, rego)
-                if (foldersByName.isNotEmpty()) {
-                    val folderId = foldersByName[0].id
-                    if (BuildConfig.DEBUG) Log.d("FleetDebug", "Found existing folder by Rego: $folderId. Linking to Job.")
-                    dao.linkFolderToJob(companyId, folderId, jobId)
-                    withContext(Dispatchers.Main) { onResult(folderId, null) }
-                    return@launch
+                runCatching { OfflineSync.schedule(getApplication()) }
+                if (activeSessionKey != sessionKey) return@launch
+                if (!delivery) _jobs.value = _jobs.value.map {
+                    if (it.companyId == companyId && it.id == jobId && it.status == JobStatus.NEW)
+                        it.copy(status = JobStatus.ACCEPTED) else it
                 }
-
-                val newFolder = Folder(companyId = companyId, name = rego, jobId = jobId)
-                val folderId = dao.insertFolder(newFolder)
-                
-                if (folderId > 0) {
-                    if (BuildConfig.DEBUG) Log.d("FleetDebug", "Created new folder: $folderId")
-                    withContext(Dispatchers.Main) { onResult(folderId, null) }
-                } else {
-                    if (BuildConfig.DEBUG) Log.e("FleetDebug", "Database insert returned invalid ID (0)")
-                    withContext(Dispatchers.Main) { onResult(0L, "Database failed to create record.") }
-                }
+                onResult(folderId, null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (BuildConfig.DEBUG) Log.e("FleetDebug", "CRITICAL ERROR in getOrCreateFolderForJob: ${e.message}", e)
-                withContext(Dispatchers.Main) { onResult(0L, e.localizedMessage) }
+                onResult(0L, e.localizedMessage ?: "Could not verify vehicle.")
             }
         }
+    }
+
+    // Retain the public helper for any existing callers; never reuse folders by rego.
+    fun getOrCreateFolderForJob(jobId: String, rego: String, onResult: (Long, String?) -> Unit) {
+        val delivery = _jobs.value.firstOrNull { it.id == jobId }?.status == JobStatus.PICKED_UP
+        prepareVerifiedJob(jobId, rego, delivery, onResult)
     }
 
     private fun safeStorageSegment(value: String): String =
