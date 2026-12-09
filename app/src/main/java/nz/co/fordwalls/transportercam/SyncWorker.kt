@@ -50,8 +50,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                 }
                 when (item.type) {
-                    "JOB_STATUS" -> paths.jobs(item.companyId).document(item.targetId)
-                        .update("status", value.getString("status")).await()
+                    "JOB_STATUS" -> {
+                        val jobRef = paths.jobs(item.companyId).document(item.targetId)
+                        val requested = value.getString("status")
+                        db.runTransaction { transaction ->
+                            val job = transaction.get(jobRef)
+                            check(job.get("fleetNumber")?.toString() == fleet) { "Job belongs to a different fleet" }
+                            val status = job.getString("status")
+                            when {
+                                status == requested -> Unit
+                                requested == "ACCEPTED" && status in listOf("PICKED_UP", "DONE") -> Unit
+                                requested == "ACCEPTED" && status == "NEW" -> transaction.update(jobRef, "status", requested)
+                                else -> error("Queued status conflicts with server status")
+                            }
+                            null
+                        }.await()
+                    }
                     "CHECKLIST" -> paths.jobs(item.companyId).document(item.targetId).update(
                         mapOf(value.getString("field") to value.getJSONArray("items").toMaps(),
                             value.getString("field") + "Json" to value.getString("json"))
@@ -136,7 +150,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val job = paths.jobs(companyId).document(jobId)
         val evidence = paths.evidence(companyId, jobId).document(evidenceId)
         val remote = job.get(Source.SERVER).await()
-        check(remote.getString("fleetNumber") == fleet) { "Job is no longer assigned to this fleet" }
+        check(remote.get("fleetNumber")?.toString() == fleet) { "Job is no longer assigned to this fleet" }
         val current = remote.getString("status")
         val alreadyApplied = (current == next || (pickup && current == "DONE")) &&
             remote.getString(pathField) == storagePath && remote.getString(nameField) == name
@@ -159,7 +173,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Job and ready evidence are published together, with a fresh server status check.
         db.runTransaction { transaction ->
             val snapshot = transaction.get(job)
-            check(snapshot.getString("fleetNumber") == fleet)
+            check(snapshot.get("fleetNumber")?.toString() == fleet)
             val status = snapshot.getString("status")
             val applied = (status == next || (pickup && status == "DONE")) &&
                 snapshot.getString(pathField) == storagePath && snapshot.getString(nameField) == name
@@ -170,6 +184,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             transaction.update(job, update)
             transaction.set(evidence, mapOf("status" to "ready", "error" to "",
                 "uploadedAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            null
         }.await()
     }
 }

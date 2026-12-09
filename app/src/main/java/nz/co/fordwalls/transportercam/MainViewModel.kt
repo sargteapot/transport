@@ -232,55 +232,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         _prestartRequired.value = null
         _prestartCheckError.value = null
-        paths.prestarts(companyId, fleet).whereEqualTo("date", today).limit(1).get()
-            .addOnSuccessListener { snapshot ->
-                if (activeSessionKey != sessionKey) return@addOnSuccessListener
-                _prestartRequired.value = snapshot.isEmpty
-                if (BuildConfig.DEBUG) Log.d(
-                    "FleetDebug",
-                    "Daily pre-start check $companyId/$fleet date=$today found=${snapshot.size()} ids=${snapshot.documents.joinToString { it.id }}"
-                )
-            }
-            .addOnFailureListener { error ->
-                if (activeSessionKey != sessionKey) return@addOnFailureListener
-                _prestartCheckError.value = "Could not verify today's pre-start: ${error.localizedMessage}"
-                _prestartRequired.value = true
-                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Daily pre-start check failed for $companyId/$fleet", error)
-            }
-    }
-
-    fun loadCompanies() {
-        if (firestoreResult.isFailure) {
-            _companiesLoading.value = false
-            _companyLoadError.value = "Cannot connect to the required Firestore database 'transport'."
-            return
-        }
-        _companiesLoading.value = true
-        _companyLoadError.value = null
-        paths.companies().whereEqualTo("active", true).get()
-            .addOnSuccessListener { snapshot ->
-                _companies.value = snapshot.documents.mapNotNull { doc ->
-                    val name = doc.getString("name") ?: return@mapNotNull null
-                    CompanySummary(doc.id.lowercase(), name, doc.getString("shortName"), doc.getString("accentColor"))
-                }.sortedBy { it.name }
-                _companyListOffline.value = snapshot.metadata.isFromCache
-                _companiesLoading.value = false
-                if (_companies.value.isEmpty()) {
-                    _companyLoadError.value = "No active companies are configured in the company directory."
+        viewModelScope.launch {
+            val localComplete = settingsDataStore.completedPrestartDate(companyId, fleet) == today ||
+                dao.getPendingPrestarts(companyId, "$today%").any {
+                    runCatching { JSONObject(it.payload).getString("fleet") == fleet }.getOrDefault(false)
                 }
-                if (BuildConfig.DEBUG) Log.d("FleetDebug", "Company directory returned ${_companies.value.size} active companies; cache=${snapshot.metadata.isFromCache}")
+            if (activeSessionKey != sessionKey) return@launch
+            if (localComplete) {
+                _prestartRequired.value = false
+                return@launch
             }
-            .addOnFailureListener { error ->
-                _companiesLoading.value = false
-                _companyListOffline.value = _companies.value.isNotEmpty()
-                _companyLoadError.value = if (_companies.value.isEmpty())
-                    "Unable to load companies: ${error.localizedMessage}" else null
-                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Company directory read failed", error)
-            }
-    }
-
-    fun selectCompany(company: CompanySummary) {
-        viewModelScope.launch { settingsDataStore.selectCompany(company) }
+            paths.prestarts(companyId, fleet).whereEqualTo("date", today).limit(1).get()
+                .addOnSuccessListener { snapshot ->
+                    if (activeSessionKey != sessionKey) return@addOnSuccessListener
+                    _prestartRequired.value = snapshot.isEmpty
+                    if (!snapshot.isEmpty) viewModelScope.launch {
+                        settingsDataStore.rememberCompletedPrestart(companyId, fleet, today)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    if (activeSessionKey != sessionKey) return@addOnFailureListener
+                    _prestartCheckError.value = "Could not verify today's pre-start: ${error.localizedMessage}"
+                    _prestartRequired.value = true
+                }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -578,6 +553,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val data = JSONObject().apply { payload.forEach { (key, value) -> put(key, value) } }
             queueSync(companyId, "PRESTART", docId, JSONObject().put("fleet", fleet).put("data", data))
+            settingsDataStore.rememberCompletedPrestart(companyId, fleet, dateStr)
             _prestartRequired.value = false
             _prestartCheckError.value = null
             withContext(Dispatchers.Main) { onComplete(true) }

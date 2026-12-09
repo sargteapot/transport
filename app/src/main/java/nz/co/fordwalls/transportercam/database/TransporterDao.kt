@@ -14,6 +14,9 @@ interface TransporterDao {
     @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC, id ASC LIMIT :limit")
     suspend fun getPendingSync(limit: Int = 50): List<PendingSync>
 
+    @Query("SELECT * FROM pending_sync WHERE companyId = :companyId AND type = 'PRESTART' AND targetId LIKE :datePrefix")
+    suspend fun getPendingPrestarts(companyId: String, datePrefix: String): List<PendingSync>
+
     @Query("SELECT COUNT(*) FROM pending_sync")
     fun observePendingSyncCount(): Flow<Int>
 
