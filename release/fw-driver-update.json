@@ -1,13 +1,12 @@
 {
-  "versionCode": 10,
-  "versionName": "1.4.6",
+  "versionCode": 11,
+  "versionName": "1.4.7",
   "minimumVersionCode": 6,
-  "apkUrl": "https://github.com/sargteapot/transport/raw/refs/heads/main/release/FW_Driver_v1.4.6.apk",
-  "sha256": "91926e574f9b7ce76ef450ba084e181b817d4c68d7f0bea8ff34358fce7c9bde",
+  "apkUrl": "https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.7/FW_Driver_v1.4.7.apk",
+  "sha256": "a8bfb69fce2f96be52776ea824552707647bb57ebe29db415f65e9097e5f8a8a",
   "releaseNotes": [
-    "Added Sync now and queued-item status in Settings",
-    "Fixed background signature and media uploads",
-    "Fixed sync retries becoming stuck in Android backoff",
-    "Repaired the in-app update service"
+    "Security hardening and new signing identity",
+    "New FW Driver branding",
+    "Check and install updates before login"
   ]
 }

@@ -4,7 +4,7 @@ The FordWalls driver app for receiving transport jobs, completing daily pre-star
 
 ## Download
 
-[![Click here to download FW Driver](https://img.shields.io/badge/CLICK_HERE_TO_DOWNLOAD-FW_DRIVER_v1.4.6-168A5B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/sargteapot/transport/raw/refs/heads/main/release/FW_Driver_v1.4.6.apk)
+[![Click here to download FW Driver](https://img.shields.io/badge/CLICK_HERE_TO_DOWNLOAD-FW_DRIVER_v1.4.7-168A5B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.7/FW_Driver_v1.4.7.apk)
 
 Android may ask for permission to install an app from your browser or file manager. Allow it when prompted, then open the downloaded APK.
 
@@ -14,7 +14,10 @@ Android may ask for permission to install an app from your browser or file manag
 
 ## Current release
 
-**FW Driver v1.4.6**
+**FW Driver v1.4.7**
+
+- New signing identity: one-time reinstall required after syncing and exporting local-only work.
+- Security hardening, new logo and pre-login updates.
 
 - Added a Settings sync status and manual **Sync now** button
 - Fixed background signature and photo uploads against Firebase Storage rules
