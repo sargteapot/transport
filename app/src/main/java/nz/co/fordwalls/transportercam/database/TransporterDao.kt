@@ -11,8 +11,14 @@ interface TransporterDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPendingSync(item: PendingSync): Long
 
-    @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC LIMIT :limit")
+    @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC, id ASC LIMIT :limit")
     suspend fun getPendingSync(limit: Int = 50): List<PendingSync>
+
+    @Query("SELECT * FROM pending_sync WHERE companyId = :companyId AND type = 'PRESTART' AND targetId LIKE :datePrefix")
+    suspend fun getPendingPrestarts(companyId: String, datePrefix: String): List<PendingSync>
+
+    @Query("SELECT * FROM pending_sync WHERE companyId = :companyId AND targetId = :jobId AND type = 'SIGNATURE' ORDER BY createdAt DESC, id DESC")
+    fun observePendingSignatures(companyId: String, jobId: String): Flow<List<PendingSync>>
 
     @Query("SELECT COUNT(*) FROM pending_sync")
     fun observePendingSyncCount(): Flow<Int>

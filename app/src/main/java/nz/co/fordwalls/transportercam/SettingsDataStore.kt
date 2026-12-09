@@ -39,6 +39,17 @@ class SettingsDataStore(private val context: Context) {
     val driverDocumentId: Flow<String?> = context.dataStore.data.map { it[DRIVER_DOCUMENT_ID] }
     val sessionStartedAt: Flow<Long?> = context.dataStore.data.map { it[SESSION_STARTED_AT] }
 
+    // Keep a verified or locally committed daily pre-start across offline restarts.
+    private fun prestartDateKey(company: String, fleet: String) =
+        stringPreferencesKey("prestart_date:$company:$fleet")
+
+    suspend fun completedPrestartDate(company: String, fleet: String): String? =
+        context.dataStore.data.first()[prestartDateKey(company, fleet)]
+
+    suspend fun rememberCompletedPrestart(company: String, fleet: String, date: String) {
+        context.dataStore.edit { it[prestartDateKey(company, fleet)] = date }
+    }
+
     suspend fun migrateExistingSessionToFordWalls() {
         val preferences = context.dataStore.data.first()
         if (preferences[FLEET_NUMBER] != null && preferences[SELECTED_COMPANY_ID] == null) {

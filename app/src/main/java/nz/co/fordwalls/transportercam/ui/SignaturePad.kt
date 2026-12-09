@@ -16,9 +16,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
 
@@ -26,10 +31,12 @@ import androidx.core.graphics.createBitmap
 fun SignaturePad(
     onSave: (Bitmap) -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val path = remember { Path() }
-    var lastTouch by remember { mutableStateOf<Offset?>(null) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var hasInk by remember { mutableStateOf(false) }
     var pathVersion by remember { mutableIntStateOf(0) }
 
     Column(modifier = modifier) {
@@ -44,25 +51,41 @@ fun SignaturePad(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                path.moveTo(offset.x, offset.y)
-                                lastTouch = offset
-                                pathVersion++
-                            },
-                            onDrag = { change, _ ->
+                    .onSizeChanged { canvasSize = it }
+                    .pointerInput(enabled) {
+                        if (!enabled) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            // Store ink in a fixed coordinate space independent of device size.
+                            fun normalized(point: Offset) = Offset(
+                                (point.x / size.width.coerceAtLeast(1) * 800f).coerceIn(0f, 800f),
+                                (point.y / size.height.coerceAtLeast(1) * 400f).coerceIn(0f, 400f))
+                            val first = normalized(down.position)
+                            path.moveTo(first.x, first.y)
+                            down.consume()
+                            do {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.position != change.previousPosition) {
+                                    val point = normalized(change.position)
+                                    path.lineTo(point.x, point.y)
+                                    hasInk = true
+                                    pathVersion++
+                                }
                                 change.consume()
-                                path.lineTo(change.position.x, change.position.y)
-                                pathVersion++
-                            }
-                        )
+                            } while (change.pressed)
+                        }
                     }
             ) {
                 // Dummy usage of pathVersion to trigger recomposition
                 pathVersion
+                // Scale the normalized path back onto the live canvas.
+                val displayPath = android.graphics.Path(path.asAndroidPath())
+                displayPath.transform(android.graphics.Matrix().apply {
+                    setScale(size.width / 800f, size.height / 400f)
+                })
                 drawPath(
-                    path = path,
+                    path = displayPath.asComposePath(),
                     color = Color.Black,
                     style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
                 )
@@ -78,10 +101,12 @@ fun SignaturePad(
             OutlinedButton(
                 onClick = { 
                     path.reset()
+                    hasInk = false
                     pathVersion++
                     onClear()
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                enabled = enabled
             ) {
                 Icon(Icons.Default.Clear, null)
                 Spacer(Modifier.width(8.dp))
@@ -104,7 +129,8 @@ fun SignaturePad(
                     }
                     onSave(bitmap)
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                enabled = enabled && hasInk && canvasSize.width > 0 && canvasSize.height > 0
             ) {
                 Icon(Icons.Default.Done, null)
                 Spacer(Modifier.width(8.dp))

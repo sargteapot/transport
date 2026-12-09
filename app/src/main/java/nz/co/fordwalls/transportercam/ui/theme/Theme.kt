@@ -18,38 +18,62 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
+// Falcon Blue shared with FW Sales Tracker and FW Fuel.
 private val DarkColorScheme = darkColorScheme(
-    primary = FordWallsBlue,
-    onPrimary = Color.Black,
-    background = BlueBackground,
-    surface = BlueSurface,
-    onBackground = BlueText,
-    onSurface = BlueText,
-    secondary = FordWallsBlue.copy(alpha = 0.8f),
-    tertiary = FordWallsBlue.copy(alpha = 0.6f)
+    primary = Color(0xFF80BAFF), onPrimary = Color(0xFF10263D),
+    primaryContainer = Color(0xFF20374E), onPrimaryContainer = Color(0xFFCFE4FF),
+    secondary = Color(0xFFD3B67D), onSecondary = Color(0xFF30250E),
+    secondaryContainer = Color(0xFF23364B), onSecondaryContainer = Color(0xFFD5E5F5),
+    tertiary = Color(0xFFD3B67D), onTertiary = Color(0xFF30250E),
+    tertiaryContainer = Color(0xFF3B3324), onTertiaryContainer = Color(0xFFF0D293),
+    background = Color(0xFF101923), onBackground = Color(0xFFF3F5F8),
+    surface = Color(0xFF172431), onSurface = Color(0xFFF3F5F8),
+    surfaceVariant = Color(0xFF23364B), onSurfaceVariant = Color(0xFFA9B8C9),
+    surfaceTint = Color(0xFF80BAFF),
+    surfaceContainerLowest = Color(0xFF101923),
+    surfaceContainerLow = Color(0xFF172431),
+    surfaceContainer = Color(0xFF1B2B3B),
+    surfaceContainerHigh = Color(0xFF20374E),
+    surfaceContainerHighest = Color(0xFF263D54),
+    surfaceDim = Color(0xFF101923), surfaceBright = Color(0xFF263D54),
+    outline = Color(0xFF8295A8), outlineVariant = Color(0xFF324253),
+    inverseSurface = Color(0xFFF3F5F8), inverseOnSurface = Color(0xFF172431),
+    inversePrimary = Color(0xFF1557A6),
+    error = Color(0xFFFFB9BA), onError = Color(0xFF541D24),
+    errorContainer = Color(0xFF40262C), onErrorContainer = Color(0xFFFFD0CE)
 )
 
+// Daylight counterpart for outdoor work.
 private val LightColorScheme = lightColorScheme(
-    primary = FordWallsYellow,
-    onPrimary = Color.Black,
-    background = YellowBackground,
-    surface = YellowSurface,
-    onBackground = YellowText,
-    onSurface = YellowText,
-    onSurfaceVariant = YellowTextSecondary,
-    secondary = Color.Black,
-    onSecondary = Color.White,
-    tertiary = FordWallsYellow.copy(alpha = 0.7f),
-    primaryContainer = FordWallsYellow.copy(alpha = 0.2f),
-    onPrimaryContainer = Color.Black
+    primary = Color(0xFF1557A6), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCEAFF), onPrimaryContainer = Color(0xFF16385F),
+    secondary = Color(0xFF755A20), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE0E9F3), onSecondaryContainer = Color(0xFF23364B),
+    tertiary = Color(0xFF755A20), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF4E5C3), onTertiaryContainer = Color(0xFF513D13),
+    background = Color(0xFFF0F4F8), onBackground = Color(0xFF101923),
+    surface = Color.White, onSurface = Color(0xFF172431),
+    surfaceVariant = Color(0xFFE0E9F3), onSurfaceVariant = Color(0xFF45586A),
+    surfaceTint = Color(0xFF1557A6),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF7F9FC),
+    surfaceContainer = Color(0xFFEAF0F6),
+    surfaceContainerHigh = Color(0xFFE0E9F3),
+    surfaceContainerHighest = Color(0xFFD5E1ED),
+    surfaceDim = Color(0xFFD5E1ED), surfaceBright = Color.White,
+    outline = Color(0xFF64788B), outlineVariant = Color(0xFFC3D0DE),
+    inverseSurface = Color(0xFF172431), inverseOnSurface = Color(0xFFF3F5F8),
+    inversePrimary = Color(0xFF80BAFF),
+    error = Color(0xFF9C303D), onError = Color.White,
+    errorContainer = Color(0xFFFFDAD9), onErrorContainer = Color(0xFF541D24)
 )
 
 private val DriverShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(9.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(20.dp)
 )
 
 @Composable
@@ -73,7 +97,10 @@ fun TransporterCamTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
         }
     }
 
