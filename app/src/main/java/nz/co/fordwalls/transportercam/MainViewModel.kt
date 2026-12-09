@@ -258,6 +258,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadCompanies() {
+        if (firestoreResult.isFailure) {
+            _companiesLoading.value = false
+            _companyLoadError.value = "Cannot connect to the required Firestore database 'transport'."
+            return
+        }
+        _companiesLoading.value = true
+        _companyLoadError.value = null
+        paths.companies().whereEqualTo("active", true).get()
+            .addOnSuccessListener { snapshot ->
+                _companies.value = snapshot.documents.mapNotNull { doc ->
+                    val name = doc.getString("name") ?: return@mapNotNull null
+                    CompanySummary(doc.id.lowercase(), name, doc.getString("shortName"), doc.getString("accentColor"))
+                }.sortedBy { it.name }
+                _companyListOffline.value = snapshot.metadata.isFromCache
+                _companiesLoading.value = false
+                if (_companies.value.isEmpty()) {
+                    _companyLoadError.value = "No active companies are configured in the company directory."
+                }
+                if (BuildConfig.DEBUG) Log.d("FleetDebug", "Company directory returned ${_companies.value.size} active companies; cache=${snapshot.metadata.isFromCache}")
+            }
+            .addOnFailureListener { error ->
+                _companiesLoading.value = false
+                _companyListOffline.value = _companies.value.isNotEmpty()
+                _companyLoadError.value = if (_companies.value.isEmpty())
+                    "Unable to load companies: ${error.localizedMessage}" else null
+                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Company directory read failed", error)
+            }
+    }
+
+    fun selectCompany(company: CompanySummary) {
+        viewModelScope.launch { settingsDataStore.selectCompany(company) }
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = "Job Notifications"
