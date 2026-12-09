@@ -183,7 +183,7 @@ fun DashboardScreen(
             title = { Text("Driver handover") },
             text = {
                 Text(if (pending > 0)
-                    "Saved changes are still waiting to sync on this device. Sync before switching drivers on this phone. Another driver can sign in on their own phone using the same fleet."
+                    "Saved changes are still waiting to sync. Sync before switching drivers on this phone. If you sign out anyway, your pending signatures require your account to upload later. Another driver can sign in on their own phone using the same fleet."
                     else "Switch drivers on this phone, or sign in on another phone with the same fleet. Jobs stay with the truck and your completed signatures remain yours.")
             },
             confirmButton = {
@@ -193,7 +193,14 @@ fun DashboardScreen(
                     Button(onClick = { showHandover = false; onLogout() }) { Text("Switch / sign out") }
                 }
             },
-            dismissButton = { TextButton(onClick = { showHandover = false }) { Text("Cancel") } }
+            dismissButton = {
+                Row {
+                    if (pending > 0) TextButton(onClick = { showHandover = false; onLogout() }) {
+                        Text("Sign out anyway")
+                    }
+                    TextButton(onClick = { showHandover = false }) { Text("Cancel") }
+                }
+            }
         )
     }
 

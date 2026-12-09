@@ -33,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -558,6 +560,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsDataStore.setNotificationsEnabled(enabled)
+        }
+    }
+
+    // Read only the delivery evidence for the selected, assigned job. Local pending
+    // evidence supplies the operator while offline, before Firestore has the record.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeDeliveryOperator(jobId: String, signaturePath: String): Flow<String?> {
+        val company = _activeCompanyId.value ?: return kotlinx.coroutines.flow.flowOf(null)
+        val remote = callbackFlow<String?> {
+            trySend(null)
+            val registration = paths.evidence(company, jobId).document("customer-signature")
+                .addSnapshotListener { snapshot, _ ->
+                    val name = if (snapshot?.getString("storagePath") == signaturePath &&
+                        snapshot.getString("status") == "ready") {
+                        snapshot.getString("driverName") ?: snapshot.getString("driverId")
+                    } else null
+                    trySend(name)
+                }
+            awaitClose { registration.remove() }
+        }
+        return combine(dao.observePendingSignatures(company, jobId), remote) { pending, server ->
+            pending.asSequence().mapNotNull {
+                runCatching { JSONObject(it.payload) }.getOrNull()
+            }.firstOrNull { it.optString("storagePath") == signaturePath }
+                ?.optString("driverName")?.takeIf { it.isNotBlank() } ?: server
         }
     }
 

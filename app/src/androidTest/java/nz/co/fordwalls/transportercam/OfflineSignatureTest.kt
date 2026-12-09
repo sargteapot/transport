@@ -17,6 +17,33 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class OfflineSignatureTest {
+    @Test fun fleetHandoverRetainsDistinctSigners() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().use { db ->
+            val dao = db.transporterDao()
+            dao.insertJob(Job(companyId = "fordwalls", id = "handover", fleetNumber = "241", status = JobStatus.ACCEPTED))
+            db.withTransaction {
+                dao.insertPendingSync(PendingSync(companyId = "fordwalls", targetId = "handover", type = "SIGNATURE",
+                    payload = """{"driverUid":"driver-a","driverName":"Driver A","name":"Driver A","storagePath":"pickup.png"}"""))
+                dao.markJobAsPickedUp("fordwalls", "handover", "Driver A", "pickup.png")
+            }
+            db.withTransaction {
+                dao.insertPendingSync(PendingSync(companyId = "fordwalls", targetId = "handover", type = "SIGNATURE",
+                    payload = """{"driverUid":"driver-b","driverName":"Driver B","name":"Customer","storagePath":"delivery.png"}"""))
+                dao.markJobAsDone("fordwalls", "handover", "Customer", "delivery.png")
+            }
+            val job = dao.getJobById("fordwalls", "handover")
+            assertEquals("Driver A", job?.driverName)
+            assertEquals("Customer", job?.customerName)
+            assertEquals("pickup.png", job?.driverSignatureUrl)
+            assertEquals("delivery.png", job?.customerSignatureUrl)
+            val payloads = dao.getPendingSync().map { org.json.JSONObject(it.payload) }
+            assertEquals(listOf("driver-a", "driver-b"), payloads.map { it.getString("driverUid") })
+            assertEquals("Driver B", payloads.last().getString("driverName"))
+        }
+        Unit
+    }
+
     @Test fun pickupAndDeliverySurviveReopenInOrder() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "offline-signature-test.db"

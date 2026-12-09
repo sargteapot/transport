@@ -117,6 +117,11 @@ fun JobDetailScreen(
                         InfoSection(title = "Collected by", content = job.driverName.orEmpty(), icon = Icons.Default.Person)
                     }
                     if (!job.customerSignatureUrl.isNullOrBlank() && !job.customerName.isNullOrBlank()) {
+                        val operatorFlow = remember(job.id, job.customerSignatureUrl) {
+                            viewModel.observeDeliveryOperator(job.id, job.customerSignatureUrl.orEmpty())
+                        }
+                        val deliveredBy by operatorFlow.collectAsState(initial = null)
+                        deliveredBy?.let { InfoSection(title = "Delivered by", content = it, icon = Icons.Default.LocalShipping) }
                         InfoSection(title = "Customer signer", content = job.customerName.orEmpty(), icon = Icons.Default.CheckCircle)
                     }
 
