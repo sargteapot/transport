@@ -13,6 +13,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
+import android.util.AtomicFile
+import kotlinx.coroutines.CancellationException
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
@@ -59,7 +62,8 @@ private data class StoredSession(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appUpdater = AppUpdater(application, viewModelScope)
     val updateState: StateFlow<UpdateState> = appUpdater.state
-    private val dao: TransporterDao = AppDatabase.getDatabase(application).transporterDao()
+    private val database = AppDatabase.getDatabase(application)
+    private val dao: TransporterDao = database.transporterDao()
     private val settingsDataStore = SettingsDataStore(application)
     
     private val firestoreResult = runCatching {
@@ -188,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val sessionKey = "$company::$driver::$fleet::$startedAt"
                         if (activeSessionKey != sessionKey) {
                             activeSessionKey = sessionKey
+                            OfflineSync.schedule(application)
                             startJobsListener(company!!, fleet!!)
                             scheduleSessionExpiry(sessionKey, startedAt!!)
                             checkDailyPrestart(company, fleet)
@@ -373,12 +378,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 
                 viewModelScope.launch {
                     try {
-                        val pendingIds = dao.getPendingJobIds(companyId).toSet()
-                        val mergedJobs = jobList.map { remote ->
-                            if (remote.id in pendingIds) dao.getJobById(companyId, remote.id) ?: remote else remote
+                        val mergedJobs = database.withTransaction {
+                            val pendingIds = dao.getPendingJobIds(companyId).toSet()
+                            jobList.map { remote ->
+                                if (remote.id in pendingIds) dao.getJobById(companyId, remote.id) ?: remote else remote
+                            }.also { merged -> merged.forEach { dao.insertJob(it) } }
                         }
-                        mergedJobs.forEach { dao.insertJob(it) }
-                        _jobs.value = mergedJobs
+                        if (_activeCompanyId.value == companyId) _jobs.value = mergedJobs
                     } catch (e: Exception) {
                         if (BuildConfig.DEBUG) Log.e("FleetDebug", "Failed to sync jobs to local DB: ${e.message}")
                     }
@@ -753,132 +759,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitSignoff(jobId: String, isDriver: Boolean, name: String, bitmap: android.graphics.Bitmap, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val companyId = _activeCompanyId.value ?: return@launch withContext(Dispatchers.Main) { onComplete(false) }
-            if (jobId.isBlank()) return@launch withContext(Dispatchers.Main) { onComplete(false) }
+            val companyId = _activeCompanyId.value ?: return@launch onComplete(false)
+            val sessionKey = activeSessionKey ?: return@launch onComplete(false)
+            val uid = auth.currentUser?.uid ?: return@launch onComplete(false)
+            val driverId = settingsDataStore.driverDocumentId.firstOrNull().orEmpty()
+            val fleet = settingsDataStore.fleetNumber.firstOrNull().orEmpty()
+            val signer = name.trim()
+            if (jobId.isBlank() || signer.isBlank() || driverId.isBlank() || fleet.isBlank()) return@launch onComplete(false)
+            val role = if (isDriver) "driver" else "customer"
+            val expected = if (isDriver) JobStatus.ACCEPTED else JobStatus.PICKED_UP
             val nextStatus = if (isDriver) JobStatus.PICKED_UP else JobStatus.DONE
-            if (BuildConfig.DEBUG) Log.d("FleetDebug", "Starting cloud signoff for $companyId/$jobId. isDriver=$isDriver -> Next Status: $nextStatus")
-
+            val evidenceId = "$role-signature"
+            val capturedAt = System.currentTimeMillis()
+            val storagePath = "companies/${safeStorageSegment(companyId)}/drivers/${safeStorageSegment(uid)}/jobs/${safeStorageSegment(jobId)}/evidence/signatures/$evidenceId.png"
+            // Each attempt has its own private file: retries cannot overwrite pending ink.
+            val file = File(getApplication<Application>().filesDir,
+                "signatures/${safeStorageSegment(companyId)}/${safeStorageSegment(jobId)}/$evidenceId-${UUID.randomUUID()}.png")
             try {
-                val filename = if (isDriver) "driver_sig.png" else "customer_sig.png"
-                val file = File(getApplication<Application>().filesDir, "jobs/$companyId/$jobId/$filename")
-                file.parentFile?.mkdirs()
-                file.outputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
-                // Commit the business action locally first. The durable worker owns the
-                // upload, so signing works identically with or without signal.
-                val queuedRole = if (isDriver) "driver" else "customer"
-                val queuedEvidenceId = "$queuedRole-signature"
-                val queuedUid = auth.currentUser?.uid.orEmpty()
-                if (queuedUid.isBlank()) throw IllegalStateException("The secure driver session has expired")
-                val queuedPath = "companies/${safeStorageSegment(companyId)}/drivers/${safeStorageSegment(queuedUid)}/jobs/${safeStorageSegment(jobId)}/evidence/signatures/$queuedEvidenceId.png"
-                if (isDriver) dao.markJobAsPickedUp(companyId, jobId, name.trim(), queuedPath)
-                else dao.markJobAsDone(companyId, jobId, name.trim(), queuedPath)
-                _jobs.value = _jobs.value.map {
-                    if (it.companyId == companyId && it.id == jobId) {
-                        if (isDriver) it.copy(driverName = name.trim(), driverSignatureUrl = queuedPath, status = nextStatus)
-                        else it.copy(customerName = name.trim(), customerSignatureUrl = queuedPath, status = nextStatus)
-                    } else it
+                withContext(Dispatchers.IO) {
+                    check(file.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+                    val atomic = AtomicFile(file)
+                    val output = atomic.startWrite()
+                    try {
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+                        atomic.finishWrite(output)
+                    } catch (error: Exception) {
+                        atomic.failWrite(output)
+                        throw error
+                    }
                 }
-                queueSync(companyId, "SIGNATURE", jobId, JSONObject()
-                    .put("file", file.absolutePath).put("storagePath", queuedPath)
-                    .put("evidenceId", queuedEvidenceId).put("name", name.trim())
+                check(activeSessionKey == sessionKey && auth.currentUser?.uid == uid)
+                val payload = JSONObject()
+                    .put("file", file.absolutePath).put("storagePath", storagePath)
+                    .put("evidenceId", evidenceId).put("name", signer)
+                    .put("driverUid", uid).put("driverId", driverId).put("fleet", fleet)
+                    .put("capturedAt", capturedAt)
                     .put("nameField", if (isDriver) "driverName" else "customerName")
                     .put("pathField", if (isDriver) "driverSignaturePath" else "customerSignaturePath")
-                    .put("status", nextStatus.name))
-                withContext(Dispatchers.Main) { onComplete(true) }
+                    .put("status", nextStatus.name)
+                // Status and durable queue commit together, or neither commits.
+                database.withTransaction {
+                    val job = dao.getJobById(companyId, jobId) ?: error("Job is not cached")
+                    check(job.fleetNumber == fleet && job.status == expected) { "Job status or fleet changed" }
+                    dao.insertPendingSync(PendingSync(companyId = companyId, type = "SIGNATURE",
+                        targetId = jobId, payload = payload.toString(), createdAt = capturedAt))
+                    if (isDriver) dao.markJobAsPickedUp(companyId, jobId, signer, storagePath)
+                    else dao.markJobAsDone(companyId, jobId, signer, storagePath)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Local signature could not be committed", error)
+                onComplete(false)
                 return@launch
-                if (storageResult.isFailure) throw storageResult.exceptionOrNull() ?: IllegalStateException("Firebase Storage is unavailable")
-
-                val role = if (isDriver) "driver" else "customer"
-                val phase = if (isDriver) "pickup" else "delivery"
-                val evidenceId = "$role-signature"
-                val evidenceDoc = paths.evidence(companyId, jobId).document(evidenceId)
-                val driverId = settingsDataStore.driverDocumentId.firstOrNull().orEmpty()
-                val fleet = settingsDataStore.fleetNumber.firstOrNull().orEmpty()
-                val driverUid = auth.currentUser?.uid.orEmpty()
-                if (driverId.isBlank() || driverUid.isBlank()) throw IllegalStateException("The secure driver session has expired")
-                val storagePath = "companies/${safeStorageSegment(companyId)}/drivers/${safeStorageSegment(driverUid)}/jobs/${safeStorageSegment(jobId)}/evidence/signatures/$evidenceId.png"
-                val pending = mapOf(
-                    "type" to "signature",
-                    "phase" to phase,
-                    "signerRole" to role,
-                    "signerName" to name.trim(),
-                    "companyId" to companyId,
-                    "jobId" to jobId,
-                    "driverId" to driverId,
-                    "driverUid" to driverUid,
-                    "fleetNumber" to fleet,
-                    "status" to "uploading",
-                    "storagePath" to storagePath,
-                    "contentType" to "image/png",
-                    "capturedAt" to System.currentTimeMillis(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-
-                evidenceDoc.set(pending, SetOptions.merge())
-                    .addOnSuccessListener {
-                        val storageRef = storage.reference.child(storagePath)
-                        val metadata = StorageMetadata.Builder()
-                            .setContentType("image/png")
-                            .setCustomMetadata("companyId", companyId)
-                            .setCustomMetadata("jobId", jobId)
-                            .setCustomMetadata("evidenceId", evidenceId)
-                            .setCustomMetadata("driverId", driverId)
-                            .setCustomMetadata("driverUid", driverUid)
-                            .build()
-                        storageRef.putFile(Uri.fromFile(file), metadata)
-                            .addOnSuccessListener {
-                                val jobUpdate: Map<String, Any> = if (isDriver) {
-                                    mapOf(
-                                        "driverName" to name.trim(),
-                                        "driverSignaturePath" to storagePath,
-                                        "status" to nextStatus.name,
-                                        "evidenceUpdatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                } else {
-                                    mapOf(
-                                        "customerName" to name.trim(),
-                                        "customerSignaturePath" to storagePath,
-                                        "status" to nextStatus.name,
-                                        "evidenceUpdatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                }
-                                firestore.runBatch { batch ->
-                                    batch.update(paths.jobs(companyId).document(jobId), jobUpdate)
-                                    batch.set(
-                                        evidenceDoc,
-                                        mapOf(
-                                            "status" to "ready",
-                                            "error" to "",
-                                            "uploadedAt" to FieldValue.serverTimestamp(),
-                                            "updatedAt" to FieldValue.serverTimestamp()
-                                        ),
-                                        SetOptions.merge()
-                                    )
-                                }.addOnSuccessListener {
-                                    viewModelScope.launch {
-                                        if (isDriver) dao.markJobAsPickedUp(companyId, jobId, name.trim(), storagePath)
-                                        else dao.markJobAsDone(companyId, jobId, name.trim(), storagePath)
-                                        withContext(Dispatchers.Main) { onComplete(true) }
-                                    }
-                                }.addOnFailureListener { error ->
-                                    recordEvidenceFailure(companyId, jobId, evidenceId, error)
-                                    if (BuildConfig.DEBUG) Log.e("FleetDebug", "Signature metadata update failed", error)
-                                    viewModelScope.launch { withContext(Dispatchers.Main) { onComplete(false) } }
-                                }
-                            }
-                            .addOnFailureListener { error ->
-                                recordEvidenceFailure(companyId, jobId, evidenceId, error)
-                                if (BuildConfig.DEBUG) Log.e("FleetDebug", "Signature upload failed", error)
-                                viewModelScope.launch { withContext(Dispatchers.Main) { onComplete(false) } }
-                            }
-                    }
-                    .addOnFailureListener { error ->
-                        if (BuildConfig.DEBUG) Log.e("FleetDebug", "Could not create signature evidence record", error)
-                        viewModelScope.launch { withContext(Dispatchers.Main) { onComplete(false) } }
-                    }
-            } catch (e: Exception) {
-                if (BuildConfig.DEBUG) Log.e("FleetDebug", "CRITICAL ERROR in submitSignoff: ${e.message}", e)
-                withContext(Dispatchers.Main) { onComplete(false) }
+            }
+            // Do not report a failed sign-off if scheduling fails after the local commit.
+            // App/session startup also re-arms the durable queue.
+            runCatching { OfflineSync.schedule(getApplication()) }
+            if (activeSessionKey == sessionKey) {
+                _jobs.value = _jobs.value.map {
+                    if (it.companyId == companyId && it.id == jobId) {
+                        if (isDriver) it.copy(driverName = signer, driverSignatureUrl = storagePath, status = nextStatus)
+                        else it.copy(customerName = signer, customerSignatureUrl = storagePath, status = nextStatus)
+                    } else it
+                }
+                onComplete(true)
             }
         }
     }

@@ -14,8 +14,8 @@ object OfflineSync {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        // REPLACE also releases a queue that is sitting in WorkManager backoff after
-        // the connection or Firebase was unavailable.
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+        // Never cancel an in-flight evidence upload when a second signature is saved.
+        // A follow-up request also covers items added while the worker is finishing.
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 }

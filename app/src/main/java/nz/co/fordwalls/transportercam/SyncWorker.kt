@@ -9,6 +9,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.tasks.await
@@ -20,14 +22,33 @@ import java.io.File
 /** Drains durable local changes only while Android has a network connection. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        if (FirebaseAuth.getInstance().currentUser == null) return Result.retry()
+        val user = FirebaseAuth.getInstance().currentUser ?: return Result.success()
+        val settings = SettingsDataStore(applicationContext)
+        val company = settings.selectedCompanyId.firstOrNull().orEmpty()
+        val driverId = settings.driverDocumentId.firstOrNull().orEmpty()
+        val fleet = settings.fleetNumber.firstOrNull().orEmpty()
+        if (company.isBlank() || driverId.isBlank() || fleet.isBlank()) return Result.success()
         val dao = AppDatabase.getDatabase(applicationContext).transporterDao()
         val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "transport")
         val paths = TenantFirestorePaths(db)
 
-        for (item in dao.getPendingSync()) {
+        var retry = false
+        val blocked = mutableSetOf<String>()
+        for (item in dao.getPendingSync(Int.MAX_VALUE)) {
+            if (item.companyId != company || item.targetId in blocked) continue
+            if (FirebaseAuth.getInstance().currentUser?.uid != user.uid) return Result.success()
             try {
                 val value = JSONObject(item.payload)
+                if (item.type == "SIGNATURE") {
+                    val uid = value.optString("driverUid", value.getString("storagePath").split('/').getOrNull(3).orEmpty())
+                    if (uid != user.uid ||
+                        value.optString("driverId", driverId) != driverId ||
+                        value.optString("fleet", fleet) != fleet ||
+                        dao.getJobById(company, item.targetId)?.fleetNumber != fleet) {
+                        blocked.add(item.targetId)
+                        continue // Keep the original driver's evidence until that session is available.
+                    }
+                }
                 when (item.type) {
                     "JOB_STATUS" -> paths.jobs(item.companyId).document(item.targetId)
                         .update("status", value.getString("status")).await()
@@ -37,14 +58,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     ).await()
                     "PRESTART" -> paths.prestarts(item.companyId, value.getString("fleet"))
                         .document(item.targetId).set(value.getJSONObject("data").toMap()).await()
-                    "SIGNATURE" -> uploadSignature(paths, item.companyId, item.targetId, value)
+                    "SIGNATURE" -> uploadSignature(db, paths, item.companyId, item.targetId, value, user.uid, driverId, fleet, item.createdAt)
                     "CLEAR_JOB" -> paths.jobs(item.companyId).document(item.targetId)
                         .update("clearedFromFleets", FieldValue.arrayUnion(value.getString("fleet"))).await()
                 }
                 dao.deletePendingSync(item.id)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 dao.markPendingSyncFailed(item.id, (error.localizedMessage ?: "Sync failed").take(300))
-                return Result.retry()
+                blocked.add(item.targetId)
+                retry = true
             }
         }
 
@@ -53,6 +77,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val jobId = asset.jobId ?: continue
             val folder = dao.getFolderByIdOnceForWorker(asset.folderId) ?: continue
             val job = dao.getJobById(folder.companyId, jobId) ?: continue
+            if (folder.companyId != company || job.fleetNumber != fleet || jobId in blocked) continue
+            if (FirebaseAuth.getInstance().currentUser?.uid != user.uid) return Result.success()
             try {
                 val user = FirebaseAuth.getInstance().currentUser ?: return Result.retry()
                 val file = File(asset.filePath)
@@ -78,44 +104,73 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 FirebaseStorage.getInstance().reference.child(storagePath).putFile(Uri.fromFile(file), metadata).await()
                 evidence.set(mapOf("status" to "ready", "uploadedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).await()
                 dao.updateMediaCloudState(folder.companyId, asset.id, evidenceId, phase, "READY", storagePath, null, null)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 dao.updateMediaCloudState(folder.companyId, asset.id, asset.evidenceId, asset.evidencePhase,
                     "FAILED", asset.storagePath, null, (error.localizedMessage ?: "Upload failed").take(300))
                 return Result.retry()
             }
         }
-        return Result.success()
+        return if (retry) Result.retry() else Result.success()
     }
 
-    private suspend fun uploadSignature(paths: TenantFirestorePaths, companyId: String, jobId: String, value: JSONObject) {
+    private suspend fun uploadSignature(
+        db: FirebaseFirestore, paths: TenantFirestorePaths, companyId: String, jobId: String,
+        value: JSONObject, uid: String, driverId: String, fleet: String, queuedAt: Long
+    ) {
         val file = File(value.getString("file"))
         val storagePath = value.getString("storagePath")
         val evidenceId = value.getString("evidenceId")
-        require(file.isFile) { "The saved signature file is missing" }
-        val user = FirebaseAuth.getInstance().currentUser ?: error("The driver session has expired")
-        val settings = SettingsDataStore(applicationContext)
-        val driverId = settings.driverDocumentId.firstOrNull().orEmpty()
-        val fleet = settings.fleetNumber.firstOrNull().orEmpty()
+        val pickup = evidenceId == "driver-signature"
+        require(pickup || evidenceId == "customer-signature")
+        val expected = if (pickup) "ACCEPTED" else "PICKED_UP"
+        val next = if (pickup) "PICKED_UP" else "DONE"
+        val nameField = if (pickup) "driverName" else "customerName"
+        val pathField = if (pickup) "driverSignaturePath" else "customerSignaturePath"
+        val name = value.getString("name")
+        val capturedAt = value.optLong("capturedAt", queuedAt)
+        require(value.getString("status") == next)
+        require(storagePath.startsWith("companies/") && storagePath.split('/').getOrNull(3) == uid)
+        require(FirebaseAuth.getInstance().currentUser?.uid == uid)
+        val job = paths.jobs(companyId).document(jobId)
         val evidence = paths.evidence(companyId, jobId).document(evidenceId)
+        val remote = job.get(Source.SERVER).await()
+        check(remote.getString("fleetNumber") == fleet) { "Job is no longer assigned to this fleet" }
+        val current = remote.getString("status")
+        val alreadyApplied = (current == next || (pickup && current == "DONE")) &&
+            remote.getString(pathField) == storagePath && remote.getString(nameField) == name
+        check(current == expected || alreadyApplied) { "Signature conflicts with current server job status; retained on device" }
+        if (alreadyApplied && evidence.get(Source.SERVER).await().getString("status") == "ready") return
+        require(file.isFile && file.length() > 0) { "The saved signature file is missing" }
         evidence.set(mapOf(
-            "type" to "signature", "phase" to if (evidenceId.startsWith("driver")) "pickup" else "delivery",
-            "signerRole" to if (evidenceId.startsWith("driver")) "driver" else "customer",
-            "signerName" to value.getString("name"), "companyId" to companyId, "jobId" to jobId,
-            "driverId" to driverId, "driverUid" to user.uid, "fleetNumber" to fleet,
+            "type" to "signature", "phase" to if (pickup) "pickup" else "delivery",
+            "signerRole" to if (pickup) "driver" else "customer", "signerName" to name,
+            "companyId" to companyId, "jobId" to jobId, "driverId" to driverId,
+            "driverUid" to uid, "fleetNumber" to fleet, "capturedAt" to capturedAt,
             "status" to "uploading", "storagePath" to storagePath, "contentType" to "image/png",
             "updatedAt" to FieldValue.serverTimestamp()
         ), SetOptions.merge()).await()
         val metadata = StorageMetadata.Builder().setContentType("image/png")
             .setCustomMetadata("companyId", companyId).setCustomMetadata("jobId", jobId)
             .setCustomMetadata("evidenceId", evidenceId).setCustomMetadata("driverId", driverId)
-            .setCustomMetadata("driverUid", user.uid).build()
+            .setCustomMetadata("driverUid", uid).build()
         FirebaseStorage.getInstance().reference.child(storagePath).putFile(Uri.fromFile(file), metadata).await()
-        val update = mutableMapOf<String, Any>("status" to value.getString("status"), "evidenceUpdatedAt" to FieldValue.serverTimestamp())
-        update[value.getString("nameField")] = value.getString("name")
-        update[value.getString("pathField")] = storagePath
-        paths.jobs(companyId).document(jobId).update(update).await()
-        evidence.set(mapOf("type" to "signature", "status" to "ready",
-            "storagePath" to storagePath, "uploadedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).await()
+        // Job and ready evidence are published together, with a fresh server status check.
+        db.runTransaction { transaction ->
+            val snapshot = transaction.get(job)
+            check(snapshot.getString("fleetNumber") == fleet)
+            val status = snapshot.getString("status")
+            val applied = (status == next || (pickup && status == "DONE")) &&
+                snapshot.getString(pathField) == storagePath && snapshot.getString(nameField) == name
+            check(status == expected || applied) { "Server job changed during signature upload" }
+            val update = mutableMapOf<String, Any>(
+                nameField to name, pathField to storagePath, "evidenceUpdatedAt" to FieldValue.serverTimestamp())
+            if (status == expected) update["status"] = next
+            transaction.update(job, update)
+            transaction.set(evidence, mapOf("status" to "ready", "error" to "",
+                "uploadedAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+        }.await()
     }
 }
 

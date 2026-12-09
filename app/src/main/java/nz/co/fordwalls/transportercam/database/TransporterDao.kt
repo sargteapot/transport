@@ -11,7 +11,7 @@ interface TransporterDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPendingSync(item: PendingSync): Long
 
-    @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC LIMIT :limit")
+    @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC, id ASC LIMIT :limit")
     suspend fun getPendingSync(limit: Int = 50): List<PendingSync>
 
     @Query("SELECT COUNT(*) FROM pending_sync")

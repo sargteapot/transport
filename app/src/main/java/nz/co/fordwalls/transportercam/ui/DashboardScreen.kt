@@ -53,6 +53,7 @@ fun DashboardScreen(
     onLogout: () -> Unit
 ) {
     val jobs by viewModel.jobs.collectAsState()
+    val pending by viewModel.pendingSyncCount.collectAsState(initial = 0)
     val fleetNumber by viewModel.fleetNumber.collectAsState(initial = "...")
     val tabs = listOf("Today", "New", "WIP", "Done")
     var showClearDoneConfirmation by remember { mutableStateOf(false) }
@@ -83,11 +84,28 @@ fun DashboardScreen(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f))
+            if (pending > 0) {
+                Surface(color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("$pending saved change${if (pending == 1) "" else "s"} waiting to sync",
+                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = viewModel::syncNow) { Text("Retry", color = MaterialTheme.colorScheme.onTertiaryContainer) }
+                    }
+                }
+            }
             Surface(color = MaterialTheme.colorScheme.surface) {
                 TabRow(
                     selectedTabIndex = initialTab,
                     containerColor = MaterialTheme.colorScheme.surface,
-                    divider = {}
+                    divider = {},
+                    indicator = { positions ->
+                        TabRowDefaults.SecondaryIndicator(
+                            modifier = with(TabRowDefaults) { Modifier.tabIndicatorOffset(positions[initialTab]) },
+                            color = MaterialTheme.colorScheme.tertiary)
+                    }
                 ) {
                     tabs.forEachIndexed { index, title ->
                         Tab(
@@ -198,7 +216,7 @@ fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-            Text("Driver tools", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Driver tools", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
             Text("Everything needed for today's work", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
