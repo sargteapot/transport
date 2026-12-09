@@ -11,6 +11,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.tasks.await
@@ -21,7 +23,13 @@ import java.io.File
 
 /** Drains durable local changes only while Android has a network connection. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    companion object {
+        private val drainMutex = Mutex()
+    }
+
+    override suspend fun doWork(): Result = drainMutex.withLock { drainQueue() }
+
+    private suspend fun drainQueue(): Result {
         val user = FirebaseAuth.getInstance().currentUser ?: return Result.success()
         val settings = SettingsDataStore(applicationContext)
         val company = settings.selectedCompanyId.firstOrNull().orEmpty()

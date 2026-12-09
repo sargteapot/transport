@@ -645,7 +645,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdates() = appUpdater.check()
 
-    fun syncNow() = OfflineSync.schedule(getApplication())
+    fun syncNow() = OfflineSync.retryNow(getApplication())
 
     fun downloadUpdate(manifest: UpdateManifest) = appUpdater.download(manifest)
 
