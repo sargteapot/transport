@@ -243,6 +243,7 @@ fun AppNavigation(
                 initialTab = selectedTabIndex,
                 onTabSelected = { selectedTabIndex = it },
                 onJobClick = { job -> navigationStack = navigationStack + Screen.JobDetail(job.id) },
+                onRouteClick = { navigationStack = navigationStack + Screen.RoutePlan },
                 onScanClick = { navigationStack = navigationStack + Screen.Verification("") },
                 onWharfScanClick = { navigationStack = navigationStack + Screen.WharfScan },
                 onPrestartClick = { navigationStack = navigationStack + Screen.Prestart(fleetNumberFlow ?: "", forced = false) },
@@ -250,6 +251,12 @@ fun AppNavigation(
                 onSettingsClick = { navigationStack = navigationStack + Screen.Settings },
                 onLogout = { viewModel.logout() }
             )
+        }
+        is Screen.RoutePlan -> {
+            if (isLoggedIn && prestartRequired == false) {
+                DriverRouteScreen(viewModel, onBack = { navigationStack = navigationStack.dropLast(1) },
+                    onJobClick = { job -> navigationStack = navigationStack + Screen.JobDetail(job.id) })
+            }
         }
         is Screen.GlobalPhotos -> {
             GlobalPhotosScreen(

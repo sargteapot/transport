@@ -45,6 +45,7 @@ fun DashboardScreen(
     initialTab: Int = 0,
     onTabSelected: (Int) -> Unit,
     onJobClick: (Job) -> Unit,
+    onRouteClick: () -> Unit,
     onScanClick: () -> Unit,
     onWharfScanClick: () -> Unit,
     onPrestartClick: () -> Unit,
@@ -123,7 +124,7 @@ fun DashboardScreen(
             }
 
             when (initialTab) {
-                0 -> TodayTab(onScanClick, onWharfScanClick, onPrestartClick, onPhotosClick)
+                0 -> TodayTab(onScanClick, onWharfScanClick, onPrestartClick, onPhotosClick, onRouteClick)
                 else -> {
                     val filteredJobs = remember(jobs, initialTab) {
                         when (initialTab) {
@@ -238,7 +239,7 @@ fun DashboardScreen(
 }
 
 @Composable
-fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit, onPhotosClick: () -> Unit) {
+fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit, onPhotosClick: () -> Unit, onRoute: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -252,6 +253,12 @@ fun TodayTab(onScan: () -> Unit, onWharfScan: () -> Unit, onPrestart: () -> Unit
             Text("Everything needed for today's work", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        DashboardButton(
+            text = "Route planner",
+            supportingText = "Choose your loading and unloading order",
+            icon = Icons.Default.Route,
+            onClick = onRoute
+        )
         DashboardButton(
             text = "Scan Booked Vehicle",
             supportingText = "Match a vehicle to an assigned job",

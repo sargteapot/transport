@@ -6,6 +6,7 @@ sealed class Screen {
     data class PrestartDue(val fleetNumber: String) : Screen()
     object Login : Screen()
     object Dashboard : Screen()
+    object RoutePlan : Screen()
     object FolderList : Screen()
     object Settings : Screen()
     data class Camera(val folderId: Long) : Screen()
