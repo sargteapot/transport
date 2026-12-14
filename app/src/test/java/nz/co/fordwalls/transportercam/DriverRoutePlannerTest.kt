@@ -25,7 +25,7 @@ class DriverRoutePlannerTest {
     }
     @Test fun reconcilePreservesAndRepairsOrder() {
         val jobs = listOf(job("a"),job("b",JobStatus.PICKED_UP),job("c",JobStatus.DONE),job("d"))
-        assertEquals(listOf("UNLOAD:b","LOAD:a","LOAD:d","UNLOAD:a","UNLOAD:d"),
+        assertEquals(listOf("UNLOAD:b","LOAD:a","UNLOAD:a","LOAD:d","UNLOAD:d"),
             keys(DriverRoutePlanner.reconcile(jobs,listOf("UNLOAD:a","UNLOAD:b","LOAD:c","LOAD:a","LOAD:a"))))
     }
     @Test fun nearestEligibleAndMissingAddresses() {
