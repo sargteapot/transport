@@ -1,10 +1,22 @@
 package nz.co.fordwalls.transportercam.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.location.Geocoder
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.tasks.await
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,11 +74,17 @@ private fun RouteContent(jobs: List<Job>, storageKey: String, onBack: () -> Unit
     val latestStops by rememberUpdatedState(stops)
     val scope = rememberCoroutineScope()
     var start by remember { mutableStateOf("") }
+    var useGps by remember { mutableStateOf(true) }
+    var keepUnloadOrder by remember { mutableStateOf(true) }
     var confirmSuggestion by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var mapStop by remember { mutableStateOf<Stop?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasRouteLocation(context)) confirmSuggestion = true
+        else message = "Location permission not granted. Enable it or choose a starting address."
+    }
 
     fun save(next: List<Stop>) {
         saved = next.map { it.key }
@@ -85,11 +103,28 @@ private fun RouteContent(jobs: List<Job>, storageKey: String, onBack: () -> Unit
                 Text("${stops.count { it.action == Action.LOAD }} to load • ${stops.count { it.action == Action.UNLOAD }} to unload",
                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                 if (stops.isNotEmpty()) {
-                    OutlinedTextField(value = start, onValueChange = { start = it },
-                        label = { Text("Starting address (for auto plan)") },
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Start from current GPS location", modifier = Modifier.weight(1f))
+                        Switch(checked = useGps, onCheckedChange = { useGps = it; message = "" }, enabled = !busy)
+                    }
+                    if (!useGps) OutlinedTextField(value = start, onValueChange = { start = it },
+                        label = { Text("Starting address") },
                         singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = keepUnloadOrder, onCheckedChange = { keepUnloadOrder = it }, enabled = !busy)
+                        Column(Modifier.weight(1f)) {
+                            Text("Keep my unloading order", fontWeight = FontWeight.Medium)
+                            Text("Fit collections along the way. Turn off to suggest both loading and unloading order.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { confirmSuggestion = true }, enabled = !busy && start.isNotBlank(),
+                        Button(onClick = {
+                            if (useGps && !hasRouteLocation(context)) permissionLauncher.launch(arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                            else confirmSuggestion = true
+                        }, enabled = !busy && (useGps || start.isNotBlank()),
                             modifier = Modifier.weight(1f)) { Text("Auto plan") }
                         OutlinedButton(onClick = { confirmReset = true }, enabled = !busy,
                             modifier = Modifier.weight(1f)) { Text("Reset order") }
@@ -129,27 +164,39 @@ private fun RouteContent(jobs: List<Job>, storageKey: String, onBack: () -> Unit
         confirmButton = { TextButton(onClick = { save(DriverRoutePlanner.active(jobs)); confirmReset = false; message = "" }) { Text("Reset") } },
         dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } })
     if (confirmSuggestion) AlertDialog(onDismissRequest = { confirmSuggestion = false }, title = { Text("Suggest route?") },
-        text = { Text("Your starting address and job addresses may be sent to Android’s address lookup provider. Vehicle registrations and customer contact details are not sent. This replaces your current order, not your jobs.") },
+        text = { Text((if (useGps) "A fresh GPS position is used locally on this phone. " else "Your starting address may be sent to Android’s address lookup provider. ") +
+            "Job addresses may be sent to that provider. Vehicle registrations and contact details are not sent. " +
+            (if (keepUnloadOrder) "Your unloading order stays unchanged; pickups may move. " else "Loading and unloading order may change. ") +
+            "No job status or route is sent to dispatch.") },
         confirmButton = { TextButton(onClick = {
             confirmSuggestion = false
             val snapshot = stops
             val originAddress = start.trim()
+            val gps = useGps
+            val retainUnload = keepUnloadOrder
             busy = true
-            message = "Looking up addresses…"
+            message = if (gps) "Finding current GPS position…" else "Looking up addresses…"
             scope.launch {
                 try {
                     val result = withTimeout(90_000L) {
-                        val origin = routeLookup(context, originAddress)
-                        if (origin == null) return@withTimeout null
+                        val origin = if (gps) currentRoutePosition(context) else routeLookup(context, originAddress)
+                        if (origin == null) {
+                            message = if (gps) "No recent GPS fix. Check location settings or enter a starting address. Manual order kept."
+                                else "Starting address could not be located. Manual order kept."
+                            return@withTimeout null
+                        }
+                        message = "Looking up job addresses…"
                         val points = mutableMapOf<String, Point>()
                         for (address in snapshot.map { it.address }.distinct()) {
                             val point = routeLookup(context, address) ?: return@withTimeout null
                             points[address] = point
                         }
-                        DriverRoutePlanner.suggest(snapshot, origin, points)
+                        DriverRoutePlanner.suggest(snapshot, origin, points, retainUnload)
                     }
                     if (latestStops != snapshot) message = "Jobs changed. Please plan again."
-                    else if (result == null) message = "An address could not be located. Manual order kept."
+                    else if (result == null) {
+                        if (message == "Looking up job addresses…") message = "A job address could not be located. Manual order kept."
+                    }
                     else { save(result); message = "Suggested order saved. Adjust it to suit your load." }
                 } catch (e: TimeoutCancellationException) {
                     message = "Address lookup timed out. Manual order kept."
@@ -200,4 +247,31 @@ private suspend fun routeLookup(context: Context, address: String): Point? {
     val a = results?.firstOrNull() ?: return null
     if (!a.hasLatitude() || !a.hasLongitude() || !a.countryCode.equals("NZ", true)) return null
     return Point(a.latitude, a.longitude)
+}
+
+private fun hasRouteLocation(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+@SuppressLint("MissingPermission")
+private suspend fun currentRoutePosition(context: Context): Point? {
+    if (!hasRouteLocation(context)) return null
+    val precise = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val cancellation = CancellationTokenSource()
+    val request = CurrentLocationRequest.Builder()
+        .setPriority(if (precise) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+        .setMaxUpdateAgeMillis(10_000L)
+        .setDurationMillis(15_000L)
+        .build()
+    return try {
+        val location = withTimeoutOrNull(18_000L) {
+            LocationServices.getFusedLocationProviderClient(context)
+                .getCurrentLocation(request, cancellation.token).await()
+        } ?: return null
+        val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+        if (age !in 0L..30_000_000_000L || !hasRouteLocation(context)) null
+        else Point(location.latitude, location.longitude)
+    } finally {
+        cancellation.cancel()
+    }
 }

@@ -60,8 +60,9 @@ internal object DriverRoutePlanner {
 
     /** Collections' nearest-stop heuristic, with pickup-before-delivery precedence.
      * Unresolved addresses are never silently dropped. */
-    fun suggest(stops: List<Stop>, origin: Point, points: Map<String, Point>): List<Stop>? {
+    fun suggest(stops: List<Stop>, origin: Point, points: Map<String, Point>, keepUnloadOrder: Boolean = false): List<Stop>? {
         if (stops.any { points[it.address] == null }) return null
+        if (keepUnloadOrder) return fitLoads(stops, origin, points)
         val remaining = stops.toMutableList()
         val result = mutableListOf<Stop>()
         var at = origin
@@ -73,5 +74,25 @@ internal object DriverRoutePlanner {
             at = points.getValue(next.address)
         }
         return result
+    }
+
+    /** Retain the driver's unloading sequence and fit each outstanding collection
+     * into the lowest additional estimated distance before its own delivery. */
+    private fun fitLoads(stops: List<Stop>, origin: Point, points: Map<String, Point>): List<Stop>? {
+        val route = stops.filter { it.action == Action.UNLOAD }.toMutableList()
+        val loads = stops.filter { it.action == Action.LOAD }
+        // Place loads for earlier deliveries first; stable order for equal costs.
+        for (load in loads.sortedBy { load -> route.indexOfFirst { it.job.id == load.job.id && it.action == Action.UNLOAD } }) {
+            val deliveryIndex = route.indexOfFirst { it.job.id == load.job.id && it.action == Action.UNLOAD }
+            if (deliveryIndex < 0) return null
+            val point = points.getValue(load.address)
+            val best = (0..deliveryIndex).minByOrNull { index ->
+                val previous = if (index == 0) origin else points.getValue(route[index - 1].address)
+                val next = points.getValue(route[index].address)
+                distance(previous, point) + distance(point, next) - distance(previous, next)
+            } ?: return null
+            route.add(best, load)
+        }
+        return route
     }
 }

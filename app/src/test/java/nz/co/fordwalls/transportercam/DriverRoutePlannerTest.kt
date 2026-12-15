@@ -36,4 +36,32 @@ class DriverRoutePlannerTest {
         assertEquals(listOf("LOAD:a","UNLOAD:a","LOAD:b","UNLOAD:b"),keys(suggested))
         assertNull(DriverRoutePlanner.suggest(stops,Point(-43.0,172.0),points - "b drop"))
     }
+
+    @Test fun southboundCollectionBeforeInvercargillThenQueenstown() {
+        val jobs = listOf(
+            job("invercargill", JobStatus.PICKED_UP).copy(deliveryAddress = "Invercargill"),
+            job("queenstown", JobStatus.PICKED_UP).copy(deliveryAddress = "Queenstown"),
+            job("timaru").copy(pickupAddress = "Timaru", deliveryAddress = "Invercargill")
+        )
+        val stops = DriverRoutePlanner.reconcile(jobs, listOf("UNLOAD:invercargill","UNLOAD:timaru","UNLOAD:queenstown"))
+        val points = mapOf("Timaru" to Point(-44.4,171.25),
+            "Invercargill" to Point(-46.41,168.35), "Queenstown" to Point(-45.03,168.66))
+        val route = DriverRoutePlanner.suggest(stops, Point(-43.53,172.63), points, keepUnloadOrder = true)!!
+        assertEquals(listOf("LOAD:timaru","UNLOAD:invercargill","UNLOAD:timaru","UNLOAD:queenstown"), keys(route))
+        assertNull(DriverRoutePlanner.suggest(stops, Point(-43.53,172.63), points - "Timaru", keepUnloadOrder = true))
+    }
+
+    @Test fun fixedDeliveryOrderWithMultiplePickups() {
+        val jobs = listOf(job("a"), job("b"), job("c", JobStatus.PICKED_UP))
+        val stops = DriverRoutePlanner.reconcile(jobs, listOf("UNLOAD:c","UNLOAD:b","UNLOAD:a"))
+        val points = mapOf("a pickup" to Point(-43.0,172.0), "a drop" to Point(-46.0,172.0),
+            "b pickup" to Point(-44.0,172.0), "b drop" to Point(-45.0,172.0),
+            "c drop" to Point(-44.5,172.0))
+        val route = DriverRoutePlanner.suggest(stops, Point(-43.0,172.0), points, keepUnloadOrder = true)!!
+        val keys = keys(route)
+        assertEquals(stops.map { it.key }.toSet(), keys.toSet())
+        assertEquals(listOf("UNLOAD:c","UNLOAD:b","UNLOAD:a"), keys.filter { it.startsWith("UNLOAD:") })
+        assertTrue(keys.indexOf("LOAD:a") < keys.indexOf("UNLOAD:a"))
+        assertTrue(keys.indexOf("LOAD:b") < keys.indexOf("UNLOAD:b"))
+    }
 }
