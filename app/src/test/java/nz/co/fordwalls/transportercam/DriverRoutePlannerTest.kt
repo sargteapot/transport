@@ -43,7 +43,7 @@ class DriverRoutePlannerTest {
             job("queenstown", JobStatus.PICKED_UP).copy(deliveryAddress = "Queenstown"),
             job("timaru").copy(pickupAddress = "Timaru", deliveryAddress = "Invercargill")
         )
-        val stops = DriverRoutePlanner.reconcile(jobs, listOf("UNLOAD:invercargill","UNLOAD:timaru","UNLOAD:queenstown"))
+        val stops = DriverRoutePlanner.reconcile(jobs, listOf("UNLOAD:invercargill","LOAD:timaru","UNLOAD:timaru","UNLOAD:queenstown"))
         val points = mapOf("Timaru" to Point(-44.4,171.25),
             "Invercargill" to Point(-46.41,168.35), "Queenstown" to Point(-45.03,168.66))
         val route = DriverRoutePlanner.suggest(stops, Point(-43.53,172.63), points, keepUnloadOrder = true)!!
