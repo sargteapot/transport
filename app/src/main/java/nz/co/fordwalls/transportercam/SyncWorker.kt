@@ -87,24 +87,32 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         // Media rows are themselves a durable upload queue.
+        val batch = MediaUploadBatch()
         for (asset in dao.getMediaAwaitingUpload()) {
             val jobId = asset.jobId ?: continue
             val folder = dao.getFolderByIdOnceForWorker(asset.folderId) ?: continue
             val job = dao.getJobById(folder.companyId, jobId) ?: continue
-            if (folder.companyId != company || job.fleetNumber != fleet || jobId in blocked) continue
+            if (folder.companyId != company || job.fleetNumber != fleet || jobId in blocked || batch.blocked(jobId)) continue
             if (FirebaseAuth.getInstance().currentUser?.uid != user.uid) return Result.success()
+            if (settings.selectedCompanyId.firstOrNull() != company ||
+                settings.driverDocumentId.firstOrNull() != driverId ||
+                settings.fleetNumber.firstOrNull() != fleet) return Result.retry()
             try {
-                val user = FirebaseAuth.getInstance().currentUser ?: return Result.retry()
                 val file = File(asset.filePath)
-                if (!file.exists()) continue
+                if (!file.isFile || file.length() == 0L) {
+                    // Keep the row visible. An absent file needs local attention,
+                    // not a retry loop that delays other evidence.
+                    if (asset.cloudError != MediaUploadBatch.MISSING || asset.cloudState != "FAILED") {
+                        dao.updateMediaCloudState(company, asset.id, asset.evidenceId, asset.evidencePhase,
+                            "FAILED", asset.storagePath, null, MediaUploadBatch.MISSING)
+                    }
+                    continue
+                }
                 val evidenceId = asset.evidenceId ?: "media-${asset.id}"
                 val phase = asset.evidencePhase ?: if (job.status.name in listOf("NEW", "ACCEPTED", "ONSCAN")) "pickup" else "delivery"
                 val ext = file.extension.ifBlank { if (asset.isVideo) "mp4" else "jpg" }
                 val storagePath = asset.storagePath ?: "companies/${folder.companyId}/drivers/${user.uid}/jobs/$jobId/evidence/$phase/$evidenceId.$ext"
                 val evidence = paths.evidence(folder.companyId, jobId).document(evidenceId)
-                val settings = SettingsDataStore(applicationContext)
-                val driverId = settings.driverDocumentId.firstOrNull().orEmpty()
-                val fleet = settings.fleetNumber.firstOrNull().orEmpty()
                 evidence.set(mapOf("type" to if (asset.isVideo) "video" else "photo", "phase" to phase,
                     "companyId" to folder.companyId, "jobId" to jobId, "driverId" to driverId,
                     "driverUid" to user.uid, "fleetNumber" to fleet,
@@ -123,10 +131,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             } catch (error: Exception) {
                 dao.updateMediaCloudState(folder.companyId, asset.id, asset.evidenceId, asset.evidencePhase,
                     "FAILED", asset.storagePath, null, (error.localizedMessage ?: "Upload failed").take(300))
-                return Result.retry()
+                batch.defer(jobId)
             }
         }
-        return if (retry) Result.retry() else Result.success()
+        return if (retry || batch.needsRetry) Result.retry() else Result.success()
     }
 
     private suspend fun uploadSignature(

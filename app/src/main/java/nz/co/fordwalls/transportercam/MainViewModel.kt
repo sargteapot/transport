@@ -987,6 +987,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: return@launch mainResult(onUploadComplete, false, "This photo is not linked to a dispatched job.")
             val job = dao.getJobById(companyId, jobId)
                 ?: return@launch mainResult(onUploadComplete, false, "The linked job is no longer available on this phone.")
+            val available = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val local = java.io.File(asset.filePath)
+                local.isFile && local.length() > 0L
+            }
+            if (!available) return@launch mainResult(onUploadComplete, false, MediaUploadBatch.MISSING)
             dao.updateMediaCloudState(companyId, asset.id, asset.evidenceId, asset.evidencePhase, "PENDING", asset.storagePath, null, null)
             OfflineSync.schedule(getApplication())
             mainResult(onUploadComplete, true, "Upload queued. It will sync when a connection is available.")
