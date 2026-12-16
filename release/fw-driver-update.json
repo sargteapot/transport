@@ -1,13 +1,12 @@
 {
-  "versionCode": 12,
-  "versionName": "1.4.8",
+  "versionCode": 13,
+  "versionName": "1.4.9",
   "minimumVersionCode": 6,
-  "apkUrl": "https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.8/FW_Driver_v1.4.8.apk",
-  "sha256": "79f6b9fde36735eee3a27918db837b1ae6cd05e28808aa5593dd06ee639c94e7",
+  "apkUrl": "https://github.com/sargteapot/transport/releases/download/fw-driver-v1.4.9/FW_Driver_v1.4.9.apk",
+  "sha256": "60101f9be6e3ed715c2e79deb681a1979113d23b4bb1742b1daf7d2ec847184c",
   "releaseNotes": [
-    "Falcon Blue styling with subtle gold accents",
-    "Durable offline pickup and delivery signatures with automatic retry",
-    "Fleet handover and individual driver attribution",
-    "Dashboard sync indicator and offline pre-start recovery"
+    "Failed uploads no longer block other jobs",
+    "Missing local files are flagged in the gallery",
+    "Unsent count shown for each vehicle folder"
   ]
 }
