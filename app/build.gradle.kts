@@ -34,8 +34,8 @@ android {
         applicationId = "nz.co.fordwalls.transportercam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.4.8"
+        versionCode = 13
+        versionName = "1.4.9"
 
         val updateManifestUrl = providers.gradleProperty("FW_UPDATE_MANIFEST_URL")
             .orElse("https://raw.githubusercontent.com/sargteapot/transport/main/release/fw-driver-update.json")

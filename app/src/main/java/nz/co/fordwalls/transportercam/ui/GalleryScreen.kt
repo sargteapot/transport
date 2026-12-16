@@ -1,5 +1,6 @@
 package nz.co.fordwalls.transportercam.ui
 
+import nz.co.fordwalls.transportercam.MediaUploadBatch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -53,7 +54,13 @@ fun GalleryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(folderName) },
+                title = {
+                    Column {
+                        Text(folderName, maxLines = 1)
+                        val unsent = media.count { it.cloudState in listOf("PENDING", "FAILED", "UPLOADING") }
+                        if (unsent > 0) Text("$unsent unsent in this folder", fontSize = 12.sp)
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -179,6 +186,7 @@ private fun MediaCloudBadge(asset: MediaAsset, onRetry: () -> Unit, modifier: Mo
             }
             Text(
                 text = when {
+                    failed && asset.cloudError == MediaUploadBatch.MISSING -> "File missing"
                     failed -> "Retry"
                     ready -> "Uploaded"
                     state == "UPLOADING" -> "Uploading"

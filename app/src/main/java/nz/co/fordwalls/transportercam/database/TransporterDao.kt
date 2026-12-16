@@ -35,7 +35,7 @@ interface TransporterDao {
     @Query("SELECT DISTINCT targetId FROM pending_sync WHERE companyId = :companyId AND type IN ('JOB_STATUS','CHECKLIST','SIGNATURE')")
     suspend fun getPendingJobIds(companyId: String): List<String>
 
-    @Query("SELECT * FROM media_assets WHERE cloudState IN ('PENDING','FAILED') ORDER BY timestamp ASC")
+    @Query("SELECT * FROM media_assets WHERE cloudState IN ('PENDING','FAILED') ORDER BY timestamp ASC, id ASC")
     suspend fun getMediaAwaitingUpload(): List<MediaAsset>
 
     @Query("SELECT * FROM folders WHERE companyId = :companyId ORDER BY createdAt DESC")
