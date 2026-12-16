@@ -26,7 +26,19 @@ internal object DriverRoutePlanner {
     fun reconcile(jobs: List<Job>, saved: List<String>): List<Stop> {
         val all = active(jobs)
         val byKey = all.associateBy { it.key }
-        val remaining = (saved.mapNotNull { byKey[it] } + all).distinctBy { it.key }.toMutableList()
+        // A saved delivery can outlive its pickup step (e.g. after a job reset).
+        // Restore only missing loads. Explicit load choices retain their precedence.
+        val explicit = saved.toSet()
+        val ordered = mutableListOf<Stop>()
+        for (key in saved) {
+            val stop = byKey[key] ?: continue
+            val pickup = "LOAD:" + stop.job.id
+            if (stop.action == Action.UNLOAD && pickup !in explicit) {
+                byKey[pickup]?.let { ordered.add(it) }
+            }
+            ordered.add(stop)
+        }
+        val remaining = (ordered + all).distinctBy { it.key }.toMutableList()
         val result = mutableListOf<Stop>()
         while (remaining.isNotEmpty()) {
             val index = remaining.indexOfFirst { eligible(it, remaining) }

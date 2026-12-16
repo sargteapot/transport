@@ -64,4 +64,14 @@ class DriverRoutePlannerTest {
         assertTrue(keys.indexOf("LOAD:a") < keys.indexOf("UNLOAD:a"))
         assertTrue(keys.indexOf("LOAD:b") < keys.indexOf("UNLOAD:b"))
     }
+
+    @Test fun restoresMissingLoadsBeforeReplanningAndSurvivesReopen() {
+        val jobs = listOf(job("a"), job("b"), job("c", JobStatus.PICKED_UP))
+        val saved = listOf("UNLOAD:c", "UNLOAD:b", "UNLOAD:a", "UNLOAD:b", "LOAD:gone")
+        val plan = DriverRoutePlanner.reconcile(jobs, saved)
+        assertEquals(listOf("UNLOAD:c","LOAD:b","UNLOAD:b","LOAD:a","UNLOAD:a"), keys(plan))
+        assertEquals(plan, DriverRoutePlanner.reconcile(jobs, keys(plan)))
+        val aboard = jobs.map { if (it.id == "b") it.copy(status = JobStatus.PICKED_UP) else it }
+        assertEquals(keys(plan) - "LOAD:b", keys(DriverRoutePlanner.reconcile(aboard, keys(plan))))
+    }
 }
